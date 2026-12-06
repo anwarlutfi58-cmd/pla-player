@@ -146,6 +146,7 @@ class PlayerCoordinator(
     }
 
     private fun onPlayed(song: Song) {
+        playedIds.add(song.id)
         Store.addToHistory(appContext, song)
         retriedSongId = null
         onSongStarted(song)
@@ -196,12 +197,92 @@ class PlayerCoordinator(
     }
 
     fun playNext() {
-        val next = QueueManager.nextIndex()
-        if (next == -1) {
+        advance()
+    }
+
+    /** Ids already played from the current queue (repeat avoidance). */
+    private val playedIds = mutableSetOf<String>()
+    private var fetchingMore = false
+
+    /**
+     * Advance according to the persisted continuation mode
+     * (Campur / Berdasarkan Channel / Acak). Used BOTH by the Next
+     * button and by STATE_ENDED auto-advance, so they always agree.
+     */
+    private fun advance() {
+        val queue = QueueManager.queue
+        val curIdx = QueueManager.currentIndex
+        val cur = QueueManager.current
+        if (queue.isEmpty() || cur == null) {
             onStatus("Tidak ada lagu berikutnya.")
             return
         }
-        playIndex(next)
+        when (Store.nextMode(appContext)) {
+            NextMode.SHUFFLE -> {
+                // New round once everything has been played.
+                if (queue.all { it.id in playedIds }) playedIds.clear()
+                val idx = NextPlanner.shuffleNext(queue, curIdx, playedIds)
+                if (idx == -1) onStatus("Tidak ada lagu berikutnya.")
+                else playIndex(idx)
+            }
+            NextMode.CHANNEL -> {
+                val idx = NextPlanner.channelNext(queue, curIdx, playedIds)
+                if (idx != -1) playIndex(idx) else fetchMoreFromChannel(cur)
+            }
+            NextMode.MIX -> {
+                val idx = NextPlanner.sequentialNext(queue.size, curIdx)
+                if (idx != -1) playIndex(idx) else fetchRelated(cur)
+            }
+        }
+    }
+
+    /** CHANNEL mode, queue has no more of this channel: fetch more. */
+    private fun fetchMoreFromChannel(cur: Song) {
+        if (fetchingMore) return
+        fetchingMore = true
+        onStatus("Mencari lagu lain dari channel ${cur.channel}...")
+        scope.launch {
+            try {
+                val more = withContext(Dispatchers.IO) {
+                    YoutubeRepository.channelSongs(ChannelResult("", cur.channel, ""))
+                }
+                val start = QueueManager.appendSongs(more)
+                if (start != -1) {
+                    playIndex(start)
+                } else {
+                    // Honest fallback to Campur — never a silent stop.
+                    onStatus("Tidak ada lagi lagu dari channel ${cur.channel}. Beralih ke mode Campur.")
+                    val idx = NextPlanner.sequentialNext(QueueManager.queue.size, QueueManager.currentIndex)
+                    if (idx != -1) playIndex(idx) else fetchRelated(cur)
+                }
+            } catch (e: Exception) {
+                onStatus("Gagal mencari lagu dari channel ${cur.channel}. ${e.message ?: ""}")
+            } finally {
+                fetchingMore = false
+            }
+        }
+    }
+
+    /** MIX mode at the end of the queue: fetch related songs and go on. */
+    private fun fetchRelated(cur: Song) {
+        if (fetchingMore) return
+        fetchingMore = true
+        onStatus("Antrean habis, mencari lagu terkait...")
+        scope.launch {
+            try {
+                val related = withContext(Dispatchers.IO) { YoutubeRepository.relatedSongs(cur) }
+                val start = QueueManager.appendSongs(related)
+                if (start != -1) {
+                    playIndex(start)
+                } else {
+                    onStatus("Tidak ada lagu terkait lagi.")
+                }
+            } catch (e: Exception) {
+                onStatus("Gagal mencari lagu terkait. ${e.message ?: "Periksa koneksi internet."}")
+            } finally {
+                fetchingMore = false
+            }
+        }
     }
 
     fun playPrevious() {

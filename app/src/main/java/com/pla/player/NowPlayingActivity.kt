@@ -23,6 +23,7 @@ class NowPlayingActivity : AppCompatActivity() {
     private lateinit var duration: TextView
     private lateinit var playPause: ImageButton
     private lateinit var favoriteBtn: Button
+    private lateinit var modeBtn: Button
     private lateinit var statusText: TextView
 
     private var connection: PlayerConnection? = null
@@ -49,7 +50,15 @@ class NowPlayingActivity : AppCompatActivity() {
         duration = findViewById(R.id.npDuration)
         playPause = findViewById(R.id.npPlayPause)
         favoriteBtn = findViewById(R.id.npFavorite)
+        modeBtn = findViewById(R.id.npMode)
         statusText = findViewById(R.id.npStatus)
+        refreshModeButton()
+        modeBtn.setOnClickListener {
+            val next = NextMode.next(Store.nextMode(this))
+            Store.setNextMode(this, next)
+            refreshModeButton()
+            statusText.text = "Mode lanjut diganti: ${next.label}."
+        }
 
         coordinator = PlayerCoordinator(
             appContext = applicationContext,
@@ -115,6 +124,13 @@ class NowPlayingActivity : AppCompatActivity() {
         seek.max = (song.durationSeconds * 1000).toInt().coerceAtLeast(0)
         refreshFavoriteButton()
         refreshPlayPauseIcon()
+    }
+
+    private fun refreshModeButton() {
+        val mode = Store.nextMode(this)
+        modeBtn.text = "Mode lanjut: ${mode.label}"
+        modeBtn.contentDescription =
+            "Mode lanjut saat ini: ${mode.label}. Ketuk dua kali untuk mengganti mode lanjut."
     }
 
     private fun refreshFavoriteButton() {

@@ -146,6 +146,185 @@ object InnerTubeClient {
         }
     }
 
+    // -------------------------------------------------------------- channels
+
+    /** Channels matching [query] (WEB search, channelRenderer items). */
+    fun searchChannels(query: String): List<ChannelResult> {
+        val body = baseBody(
+            clientName = "WEB", clientVersion = "2.20240111.01.00", ua = UA_WEB
+        ).apply { put("query", query) }
+        val json = post("www.youtube.com", "search", KEY_WEB, body, clientId = "1", version = "2.20240111.01.00", ua = UA_WEB)
+        val out = mutableListOf<ChannelResult>()
+        collectChannels(json, out)
+        return out.distinctBy { it.id }
+    }
+
+    private fun collectChannels(node: Any?, out: MutableList<ChannelResult>) {
+        when (node) {
+            is JSONObject -> {
+                if (node.has("channelRenderer")) {
+                    parseChannel(node.getJSONObject("channelRenderer"))?.let { out.add(it) }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) collectChannels(node.opt(keys.next()), out)
+            }
+            is JSONArray -> for (i in 0 until node.length()) collectChannels(node.opt(i), out)
+        }
+    }
+
+    private fun parseChannel(r: JSONObject): ChannelResult? {
+        return try {
+            val id = r.getString("channelId")
+            val titleObj = r.getJSONObject("title")
+            val name = titleObj.optString("simpleText").ifBlank {
+                titleObj.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: ""
+            }
+            if (name.isBlank()) return null
+            var thumb = ""
+            val thumbs = r.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+            if (thumbs != null && thumbs.length() > 0) {
+                thumb = thumbs.getJSONObject(thumbs.length() - 1).optString("url")
+                if (thumb.startsWith("//")) thumb = "https:$thumb"
+            }
+            ChannelResult(id, name, thumb)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Videos of a channel, via the InnerTube browse endpoint. */
+    fun channelVideos(browseId: String): List<Song> {
+        val body = baseBody(
+            clientName = "WEB", clientVersion = "2.20240111.01.00", ua = UA_WEB
+        ).apply { put("browseId", browseId) }
+        val json = post("www.youtube.com", "browse", KEY_WEB, body, clientId = "1", version = "2.20240111.01.00", ua = UA_WEB)
+        val out = mutableListOf<Song>()
+        collectVideoItems(json, out)
+        collectLockupItems(json, out)
+        return out.distinctBy { it.id }
+    }
+
+    /** Newer channel pages render videos as lockupViewModel items. */
+    private fun collectLockupItems(node: Any?, out: MutableList<Song>) {
+        when (node) {
+            is JSONObject -> {
+                if (node.has("lockupViewModel")) {
+                    parseLockup(node.getJSONObject("lockupViewModel"))?.let { out.add(it) }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) collectLockupItems(node.opt(keys.next()), out)
+            }
+            is JSONArray -> for (i in 0 until node.length()) collectLockupItems(node.opt(i), out)
+        }
+    }
+
+    private fun parseLockup(r: JSONObject): Song? {
+        return try {
+            if (r.optString("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return null
+            val id = r.getString("contentId")
+            val meta = r.getJSONObject("metadata").getJSONObject("lockupMetadataViewModel")
+            val title = meta.getJSONObject("title").optString("content")
+            if (title.isBlank()) return null
+            var channel = ""
+            var thumb = ""
+            val image = r.optJSONObject("contentImage")?.optJSONObject("thumbnailViewModel")
+                ?.optJSONObject("image")?.optJSONArray("sources")
+            if (image != null && image.length() > 0) {
+                thumb = image.getJSONObject(image.length() - 1).optString("url")
+            }
+            // Channel name (when present) sits in the metadata rows.
+            val rows = meta.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")
+                ?.optJSONArray("metadataRows")
+            if (rows != null && rows.length() > 0) {
+                channel = rows.getJSONObject(0).optJSONArray("parts")
+                    ?.optJSONObject(0)?.optJSONObject("text")?.optString("content") ?: ""
+            }
+            Song(id, title, channel, 0, thumb, "https://www.youtube.com/watch?v=$id")
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // --------------------------------------------------------------- related
+
+    /** Related / mix songs for [videoId], via the InnerTube next endpoint. */
+    fun related(videoId: String): List<Song> {
+        val body = baseBody(
+            clientName = "WEB", clientVersion = "2.20240111.01.00", ua = UA_WEB
+        ).apply { put("videoId", videoId) }
+        val json = post("www.youtube.com", "next", KEY_WEB, body, clientId = "1", version = "2.20240111.01.00", ua = UA_WEB)
+        val out = mutableListOf<Song>()
+        collectVideoItems(json, out)
+        collectCompactItems(json, out)
+        collectPanelItems(json, out)
+        return out.filter { it.id != videoId }.distinctBy { it.id }
+    }
+
+    private fun collectCompactItems(node: Any?, out: MutableList<Song>) {
+        when (node) {
+            is JSONObject -> {
+                if (node.has("compactVideoRenderer")) {
+                    parseCompact(node.getJSONObject("compactVideoRenderer"))?.let { out.add(it) }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) collectCompactItems(node.opt(keys.next()), out)
+            }
+            is JSONArray -> for (i in 0 until node.length()) collectCompactItems(node.opt(i), out)
+        }
+    }
+
+    private fun parseCompact(r: JSONObject): Song? {
+        return try {
+            val id = r.getString("videoId")
+            val title = r.getJSONObject("title").optString("simpleText")
+            val channel = r.optJSONObject("longBylineText")?.optJSONArray("runs")
+                ?.optJSONObject(0)?.optString("text") ?: ""
+            val duration = r.optJSONObject("lengthText")?.optString("simpleText")
+                ?.let { parseDuration(it) } ?: 0L
+            var thumb = ""
+            val thumbs = r.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+            if (thumbs != null && thumbs.length() > 0) {
+                thumb = thumbs.getJSONObject(thumbs.length() - 1).optString("url")
+            }
+            Song(id, title, channel, duration, thumb, "https://www.youtube.com/watch?v=$id")
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun collectPanelItems(node: Any?, out: MutableList<Song>) {
+        when (node) {
+            is JSONObject -> {
+                if (node.has("playlistPanelVideoRenderer")) {
+                    parsePanel(node.getJSONObject("playlistPanelVideoRenderer"))?.let { out.add(it) }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) collectPanelItems(node.opt(keys.next()), out)
+            }
+            is JSONArray -> for (i in 0 until node.length()) collectPanelItems(node.opt(i), out)
+        }
+    }
+
+    private fun parsePanel(r: JSONObject): Song? {
+        return try {
+            val id = r.getJSONObject("navigationEndpoint")
+                .getJSONObject("watchEndpoint").getString("videoId")
+            val title = r.getJSONObject("title").optString("simpleText")
+            val channel = r.optJSONObject("longBylineText")?.optJSONArray("runs")
+                ?.optJSONObject(0)?.optString("text") ?: ""
+            val duration = r.optJSONObject("lengthText")?.optString("simpleText")
+                ?.let { parseDuration(it) } ?: 0L
+            var thumb = ""
+            val thumbs = r.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+            if (thumbs != null && thumbs.length() > 0) {
+                thumb = thumbs.getJSONObject(thumbs.length() - 1).optString("url")
+            }
+            Song(id, title, channel, duration, thumb, "https://www.youtube.com/watch?v=$id")
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     // ---------------------------------------------------------------- player
 
     /**
@@ -154,6 +333,20 @@ object InnerTubeClient {
      * refuses (bot wall / unplayable) so the chain can move on.
      */
     fun resolveAudioUrl(videoId: String): String {
+        val formats = fetchAudioFormats(videoId)
+        return formats.maxByOrNull { it.third }!!.first
+    }
+
+    /** Audio stream info for downloads: prefer m4a (audio/mp4) when present. */
+    fun resolveAudioStream(videoId: String): AudioStreamInfo {
+        val formats = fetchAudioFormats(videoId)
+        val m4a = formats.filter { it.second.contains("mp4") }.maxByOrNull { it.third }
+        val best = m4a ?: formats.maxByOrNull { it.third }!!
+        return AudioStreamInfo(best.first, best.second, AudioDownloader.extensionForMime(best.second))
+    }
+
+    /** (url, mimeType, bitrate) for every audio format of [videoId]. */
+    private fun fetchAudioFormats(videoId: String): List<Triple<String, String, Long>> {
         val attempts = listOf(
             Triple("ANDROID", KEY_ANDROID, "3") to mapOf(
                 "clientName" to "ANDROID", "clientVersion" to "19.02.35"
@@ -192,19 +385,15 @@ object InnerTubeClient {
                 if (status != "OK") throw IllegalStateException("InnerTube player $name: $status")
                 val formats = json.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats")
                     ?: throw IllegalStateException("InnerTube player $name: tidak ada streamingData")
-                var bestUrl: String? = null
-                var bestBitrate = -1L
+                val out = mutableListOf<Triple<String, String, Long>>()
                 for (i in 0 until formats.length()) {
                     val f = formats.getJSONObject(i)
-                    if (!f.optString("mimeType").startsWith("audio")) continue
+                    val mime = f.optString("mimeType")
+                    if (!mime.startsWith("audio")) continue
                     val u = f.optString("url")
-                    val br = f.optLong("bitrate", 0)
-                    if (u.isNotBlank() && br > bestBitrate) {
-                        bestBitrate = br
-                        bestUrl = u
-                    }
+                    if (u.isNotBlank()) out.add(Triple(u, mime.substringBefore(";"), f.optLong("bitrate", 0)))
                 }
-                if (bestUrl != null) return bestUrl
+                if (out.isNotEmpty()) return out
                 throw IllegalStateException("InnerTube player $name: tidak ada format audio")
             } catch (e: Exception) {
                 lastError = e

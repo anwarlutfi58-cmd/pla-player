@@ -43,4 +43,19 @@ object QueueManager {
         queue = emptyList()
         currentIndex = -1
     }
+
+    /**
+     * Append songs that are not already in the queue (by id).
+     * Returns the queue index of the first appended song, or -1 when
+     * nothing new was added. Used by the Campur/Channel continuation
+     * modes to extend the queue with related / channel songs.
+     */
+    fun appendSongs(newSongs: List<Song>): Int {
+        val known = queue.map { it.id }.toHashSet()
+        val fresh = newSongs.filter { it.id !in known }
+        if (fresh.isEmpty()) return -1
+        val start = queue.size
+        queue = queue + fresh
+        return start
+    }
 }

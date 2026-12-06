@@ -54,6 +54,69 @@ object YoutubeRepository {
         return results
     }
 
+    /**
+     * Search + smart ranking: when the query matches a channel name,
+     * that channel's songs are grouped at the top and the channel itself
+     * is returned as a header result (null when nothing matches).
+     */
+    fun searchRanked(query: String): Pair<ChannelResult?, List<Song>> {
+        val ranked = SearchRanker.rank(search(query), query)
+        val channels = try {
+            InnerTubeClient.searchChannels(query)
+        } catch (e: Exception) {
+            Log.i(TAG, "searchChannels gagal untuk '$query': ${e.message}")
+            emptyList()
+        }
+        val header = SearchRanker.channelMatch(query, ranked, channels)
+        Log.i(TAG, "searchRanked '$query': header=${header?.name}, topChannel=${ranked.firstOrNull()?.channel}")
+        return header to ranked
+    }
+
+    /**
+     * Songs/works of a channel: InnerTube browse of the channel page
+     * first; when that yields nothing, a ranked search for the channel
+     * name (same-channel songs filtered to the top) as honest fallback.
+     */
+    fun channelSongs(channel: ChannelResult): List<Song> {
+        if (channel.id.isNotBlank()) {
+            try {
+                val videos = InnerTubeClient.channelVideos(channel.id)
+                if (videos.isNotEmpty()) {
+                    Log.i(TAG, "channelSongs browse '${channel.name}': ${videos.size}")
+                    // Browse items may lack the channel name (lockup rows);
+                    // fill it in so mode Channel keeps working there.
+                    return videos.map { if (it.channel.isBlank()) it.copy(channel = channel.name) else it }
+                }
+            } catch (e: Exception) {
+                Log.i(TAG, "channelVideos gagal untuk '${channel.name}': ${e.message}")
+            }
+        }
+        val ranked = SearchRanker.rank(search(channel.name), channel.name)
+        val own = ranked.filter {
+            SearchRanker.normalize(it.channel) == SearchRanker.normalize(channel.name)
+        }
+        Log.i(TAG, "channelSongs fallback search '${channel.name}': own=${own.size} of ${ranked.size}")
+        return if (own.isNotEmpty()) own else ranked
+    }
+
+    /** Related / mix songs for Campur mode when the queue runs out. */
+    fun relatedSongs(song: Song): List<Song> {
+        val (source, results) = SearchChain.firstNonEmpty(
+            listOf(
+                "InnerTubeNext" to { InnerTubeClient.related(song.id) },
+                "InnerTubeWebTerkait" to {
+                    InnerTubeClient.searchWeb("${song.title} ${song.channel}")
+                        .filter { it.id != song.id }
+                },
+                "InvidiousTerkait" to {
+                    InvidiousFallback.search(song.title).filter { it.id != song.id }
+                }
+            )
+        )
+        Log.i(TAG, "related '${song.title}' OK via $source: ${results.size}")
+        return results
+    }
+
     private fun searchViaExtractor(query: String): List<Song> {
         ensureInit()
         val service = NewPipe.getService(ServiceList.YouTube.serviceId)
@@ -103,6 +166,60 @@ object YoutubeRepository {
             .maxByOrNull { it.bitrate }
             ?: throw IllegalStateException("Aliran audio tidak ditemukan untuk lagu ini.")
         return best.content
+    }
+
+    /**
+     * Stream info (URL + container) for downloads, m4a preferred.
+     * Same layered spirit as [resolveAudioUrl]: NewPipe -> Invidious ->
+     * InnerTube; the first source that answers wins.
+     */
+    fun resolveAudioStream(song: Song): AudioStreamInfo {
+        val notes = mutableListOf<String>()
+        val attempts: List<Pair<String, () -> AudioStreamInfo>> = listOf(
+            "NewPipe" to { resolveStreamViaExtractor(song) },
+            "Invidious" to { InvidiousFallback.resolveAudioStream(song.id) },
+            "InnerTube" to { InnerTubeClient.resolveAudioStream(song.id) }
+        )
+        for ((name, supplier) in attempts) {
+            try {
+                val info = supplier()
+                if (info.url.isNotBlank()) {
+                    Log.i(TAG, "audioStream '${song.title}' OK via $name (${info.mimeType})")
+                    return info
+                }
+                notes.add("$name: kosong")
+            } catch (e: Exception) {
+                notes.add("$name: ${e.message?.take(70)}")
+            }
+        }
+        throw SearchFailedException(notes.joinToString("; "))
+    }
+
+    private fun resolveStreamViaExtractor(song: Song): AudioStreamInfo {
+        ensureInit()
+        val service = NewPipe.getService(ServiceList.YouTube.serviceId)
+        val extractor = service.getStreamExtractor(song.pageUrl)
+        extractor.fetchPage()
+        val streams = extractor.audioStreams.filter { !it.content.isNullOrBlank() }
+        if (streams.isEmpty()) throw IllegalStateException("Aliran audio tidak ditemukan untuk lagu ini.")
+        fun suffixOf(s: org.schabi.newpipe.extractor.stream.AudioStream): String =
+            try {
+                s.format?.suffix?.lowercase() ?: ""
+            } catch (e: Exception) {
+                ""
+            }
+        val best = streams.filter { suffixOf(it) == "m4a" }.maxByOrNull { it.bitrate }
+            ?: streams.maxByOrNull { it.bitrate }
+            ?: throw IllegalStateException("Aliran audio tidak ditemukan untuk lagu ini.")
+        val mime = when (suffixOf(best)) {
+            "m4a" -> "audio/mp4"
+            "webm" -> "audio/webm"
+            "opus" -> "audio/opus"
+            "mp3" -> "audio/mpeg"
+            "ogg" -> "audio/ogg"
+            else -> "audio/mp4"
+        }
+        return AudioStreamInfo(best.content, mime, AudioDownloader.extensionForMime(mime))
     }
 
     fun clearCachedStream(song: Song) {

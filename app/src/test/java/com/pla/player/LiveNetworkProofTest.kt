@@ -62,4 +62,44 @@ class LiveNetworkProofTest {
         }
         println("LIVE_PROOF=PASS")
     }
+
+    /**
+     * Smart search proof: query "lutfi anwar" (persis seperti yang
+     * Lutfi ketik) must surface his channel as the header row AND his
+     * channel's songs first; the channel's works list must be non-empty;
+     * related songs for Campur mode are fetched and reported.
+     */
+    @Test
+    fun liveSmartSearchChannelWorksAndRelated() {
+        assumeTrue("PLA_LIVE != 1 — live proof dilewati", System.getenv("PLA_LIVE") == "1")
+
+        val (header, ranked) = YoutubeRepository.searchRanked("lutfi anwar")
+        println("LIVE_SMART_HEADER=${header?.name} | id=${header?.id}")
+        println("LIVE_SMART_TOP5=" + ranked.take(5).joinToString(" ;; ") { "${it.title} | ${it.channel}" })
+        assertTrue("Hasil pencarian kosong", ranked.isNotEmpty())
+        assertTrue("Baris channel tidak ditemukan untuk 'lutfi anwar'", header != null)
+        assertTrue(
+            "Channel header bukan 'lutfi anwar': ${header!!.name}",
+            SearchRanker.normalize(header.name) == "lutfi anwar"
+        )
+        assertTrue(
+            "Lagu teratas bukan dari channel Lutfi anwar: ${ranked[0].channel}",
+            SearchRanker.normalize(ranked[0].channel) == "lutfi anwar"
+        )
+
+        val works = YoutubeRepository.channelSongs(header)
+        println("LIVE_CHANNEL_WORKS=${works.size}")
+        if (works.isNotEmpty()) println("LIVE_CHANNEL_FIRST=${works[0].title} | ${works[0].channel}")
+        assertTrue("Daftar karya channel kosong", works.isNotEmpty())
+
+        val related = try {
+            YoutubeRepository.relatedSongs(ranked[0])
+        } catch (e: Exception) {
+            println("LIVE_RELATED_ERROR=${e.message}")
+            emptyList()
+        }
+        println("LIVE_RELATED=${related.size}")
+        if (related.isNotEmpty()) println("LIVE_RELATED_FIRST=${related[0].title} | ${related[0].channel}")
+        println("LIVE_SMART_PROOF=DONE")
+    }
 }

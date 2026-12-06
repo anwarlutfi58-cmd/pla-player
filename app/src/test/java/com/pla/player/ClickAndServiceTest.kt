@@ -30,17 +30,24 @@ class ClickAndServiceTest {
         val appCtx = ApplicationProvider.getApplicationContext<Context>()
         val ctx = android.view.ContextThemeWrapper(appCtx, R.style.Theme_PLAPlayer)
         val songs = listOf(song("a"), song("b"), song("c"))
-        var clicked = -99
-        val adapter = SongAdapter(songs) { clicked = it }
+        var clickedId: String? = null
+        val adapter = SongAdapter(
+            items = songs.map { RowItem.SongRow(it) },
+            onSongClick = { clickedId = it.id },
+            onChannelClick = {},
+            onMoreClick = {},
+            onFavoriteClick = {},
+            isFavorite = { false }
+        )
         val parent = FrameLayout(ctx)
         for (i in songs.indices) {
             val holder = adapter.onCreateViewHolder(parent, 0)
             adapter.onBindViewHolder(holder, i)
             assertTrue(holder.itemView.contentDescription.contains("Judul ${songs[i].id}"))
             assertTrue(holder.itemView.contentDescription.contains("3:05"))
-            clicked = -99
+            clickedId = null
             assertTrue("row $i must be clickable", holder.itemView.performClick())
-            assertEquals(i, clicked)
+            assertEquals(songs[i].id, clickedId)
         }
     }
 

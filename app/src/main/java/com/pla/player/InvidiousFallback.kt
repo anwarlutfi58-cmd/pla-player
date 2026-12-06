@@ -142,31 +142,34 @@ object InvidiousFallback {
         throw IllegalStateException("Pencarian Invidious gagal: ${lastError?.message}")
     }
 
-    fun resolveAudioUrl(videoId: String): String {
+    fun resolveAudioUrl(videoId: String): String = resolveAudioStream(videoId).url
+
+    /** Stream info for downloads: prefer m4a (audio/mp4) when offered. */
+    fun resolveAudioStream(videoId: String): AudioStreamInfo {
         var lastError: Exception? = null
         for (base in instances()) {
             try {
                 val json = getJson("$base/api/v1/videos/$videoId?fields=adaptiveFormats")
                 val formats = json.optJSONArray("adaptiveFormats") ?: continue
-                var bestUrl: String? = null
-                var bestBitrate = -1L
+                data class Fmt(val url: String, val mime: String, val bitrate: Long)
+                val all = mutableListOf<Fmt>()
                 for (i in 0 until formats.length()) {
                     val f = formats.getJSONObject(i)
-                    if (!f.optString("type").startsWith("audio")) continue
-                    val bitrate = f.optLong("bitrate", 0)
+                    val type = f.optString("type")
+                    if (!type.startsWith("audio")) continue
                     val u = f.optString("url")
-                    if (u.isNotBlank() && bitrate > bestBitrate) {
-                        bestBitrate = bitrate
-                        bestUrl = u
-                    }
+                    if (u.isNotBlank()) all.add(Fmt(u, type.substringBefore(";"), f.optLong("bitrate", 0)))
                 }
-                if (bestUrl != null) {
+                val best = all.filter { it.mime.contains("mp4") }.maxByOrNull { it.bitrate }
+                    ?: all.maxByOrNull { it.bitrate }
+                if (best != null) {
                     // URL googlevideo terikat ke IP instance yang membuatnya;
                     // bawa lewat proxy instance itu sendiri (host ditukar,
-                    // path+query sama) agar bisa diputar dari IP mana pun.
+                    // path+query sama) agar bisa dipakai dari IP mana pun.
                     // Terverifikasi live: HTTP 206, content-type audio/webm.
-                    val u = java.net.URL(bestUrl)
-                    return java.net.URL("https", java.net.URL(base).host, u.path + "?" + u.query).toString()
+                    val u = java.net.URL(best.url)
+                    val proxied = java.net.URL("https", java.net.URL(base).host, u.path + "?" + u.query).toString()
+                    return AudioStreamInfo(proxied, best.mime, AudioDownloader.extensionForMime(best.mime))
                 }
             } catch (e: Exception) {
                 lastError = e

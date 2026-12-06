@@ -41,4 +41,20 @@
             android:textColor="#AAAAAA"
             android:textSize="13sp" />
     </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/rowFavorite"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_gravity="center_vertical"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:src="@drawable/ic_favorite" />
+
+    <ImageButton
+        android:id="@+id/rowMore"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_gravity="center_vertical"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:src="@drawable/ic_more_vert" />
 </LinearLayout>

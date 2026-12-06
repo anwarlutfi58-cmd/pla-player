@@ -49,6 +49,30 @@
             android:textColor="#FFFFFF" />
     </LinearLayout>
 
+    <!-- Kotak saran pencarian (riwayat pencarian, pola YouTube):
+         tampil hanya saat kolom cari fokus / sedang mengetik. -->
+    <LinearLayout
+        android:id="@+id/suggestionBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/suggestionList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxHeight="300dp"
+            android:contentDescription="Daftar pencarian sebelumnya" />
+
+        <Button
+            android:id="@+id/clearHistoryButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:contentDescription="Hapus semua riwayat pencarian"
+            android:text="Hapus semua riwayat pencarian" />
+    </LinearLayout>
+
     <TextView
         android:id="@+id/statusText"
         android:layout_width="match_parent"
