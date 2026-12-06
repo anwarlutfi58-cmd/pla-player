@@ -22,8 +22,6 @@ jobs:
           gradle-version: 8.5
 
       - name: Unit tests (including Robolectric accessibility click tests)
-        env:
-          PLA_LIVE: "1"
         run: |
           gradle testDebugUnitTest --stacktrace --no-daemon || {
             echo "===== TEST RESULT XMLs ====="
@@ -31,6 +29,7 @@ jobs:
             exit 1
           }
         env:
+          PLA_LIVE: "1"
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
