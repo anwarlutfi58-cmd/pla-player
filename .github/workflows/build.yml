@@ -22,7 +22,12 @@ jobs:
           gradle-version: 8.5
 
       - name: Unit tests (including Robolectric accessibility click tests)
-        run: gradle testDebugUnitTest --stacktrace --no-daemon
+        run: |
+          gradle testDebugUnitTest --stacktrace --no-daemon || {
+            echo "===== TEST RESULT XMLs ====="
+            for f in app/build/test-results/testDebugUnitTest/*.xml; do echo "--- $f"; cat "$f"; done
+            exit 1
+          }
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
