@@ -4,6 +4,102 @@ Tanggal: Minggu, 2026-12-06 (WIB)
 Repo: https://github.com/anwarlutfi58-cmd/pla-player
 Package: `com.pla.player` — Nama aplikasi: **PLA Player**
 
+## PERBAIKAN PENCARIAN + KEYBOARD + NAVIGASI BAWAH — Senin, 2026-12-07 dini hari (WIB)
+
+Laporan NYATA dari HP Lutfi (2026-12-07 02:45 WIB, dengan screenshot):
+pencarian "Separuh Aku" selalu kosong ("Tidak ada hasil"), channel
+sendiri pun tidak ketemu, dan keyboard tidak hilang saat mencari.
+Ditambah permintaan Lutfi: tombol tab (HASIL/RIWAYAT/FAVORIT) dipindah
+ke BAWAH sebagai navigasi bawah pola YouTube (Beranda dll).
+
+### Hasil akhir putaran ini
+
+| Cek | Hasil |
+|---|---|
+| GitHub Actions **Build APK** run 47694394317 (commit `0a86e2b`) | ✅ SUCCESS — https://github.com/anwarlutfi58-cmd/pla-player/actions/runs/47694394317 |
+| Artifact **PLA-Player** | ✅ Satu-satunya artifact, 10.736.719 byte (±10,2 MB), tidak kosong, belum kedaluwarsa |
+| Workflow di repo | ✅ Tetap SATU: `build.yml` ("Build APK") — workflow live-proof sementara yang dipakai untuk bukti SUDAH dihapus di commit yang sama |
+| Unit + Robolectric test | ✅ 13/13 lulus di CI (7 lama + 5 SearchChainTest + 1 BottomNavTest; LiveNetworkProofTest self-skip tanpa PLA_LIVE=1) |
+| Live proof (kode aplikasi asli, CI run 47693953559) | ✅ `LIVE_PROOF=PASS` — detail di bawah |
+
+### Akar masalah yang TERBUKTI (reproduksi dulu, baru perbaiki)
+
+1. **Bug pasti di kode lama**: `YoutubeRepository.search()` hanya jatuh
+   ke cadangan bila jalur utama MELEMPAR exception. Bila NewPipeExtractor
+   mengembalikan daftar KOSONG (tanpa exception — bisa terjadi karena
+   jaringan/locale), hasil kosong langsung ditampilkan sebagai
+   "Tidak ada hasil" dan cadangan tidak pernah dicoba.
+2. **3 dari 4 instance Invidious hardcoded sudah mati** (direproduksi
+   2026-12-07): inv.nadeko.net → HTTP 403, invidious.nerdvpn.de → 401,
+   invidious.f5.si → 530. Hanya yt.chocolatemoo53.com yang hidup.
+3. Jalur tambahan diuji live: InnerTube **WEB_REMIX** (music.youtube.com)
+   dan **WEB** (www.youtube.com) mengembalikan hasil untuk semua query
+   uji; InnerTube ANDROID search ditolak (HTTP 400); endpoint player
+   InnerTube dari IP datacenter kena bot-wall (ANDROID 400, WEB
+   UNPLAYABLE, TVHTML5 LOGIN_REQUIRED) — jadi player InnerTube hanya
+   lapisan terakhir, bukan satu-satunya harapan.
+
+### Rantai baru (tidak pernah mengembalikan kosong diam-diam)
+
+- **Pencarian**: InnerTube Music (WEB_REMIX) → InnerTube Web → NewPipeExtractor
+  → Invidious. Hasil kosong dari satu jalur = lanjut ke jalur berikutnya
+  (`SearchChain.firstNonEmpty`). Sumber yang berhasil dicatat di log
+  (tag `PLA-Search`).
+- **Instance Invidious dinamis**: diambil dari
+  https://api.invidious.io/instances.json (hanya type=https & api=true),
+  cache 30 menit; hardcoded hanya cadangan terakhir.
+- **Audio**: NewPipeExtractor → Invidious → InnerTube player.
+- **Gagal total** (semua jalur gagal/kosong): aplikasi menampilkan
+  "Pencarian gagal dari semua sumber. Periksa internet lalu coba lagi."
+  + detail singkat per sumber — BUKAN "Tidak ada hasil" lagi.
+- **Bug keyboard**: `doSearch()` kini menyembunyikan IME
+  (`hideSoftInputFromWindow`) + `clearFocus()` kolom cari — berlaku untuk
+  tombol CARI maupun IME_ACTION_SEARCH, dan fokus tetap lepas setelah
+  hasil tampil.
+- **Navigasi bawah (permintaan Lutfi)**: deretan tombol merah di atas
+  DIHAPUS. Atas bersih pola YouTube (judul + cari saja). Di bawah kini
+  ada bilah navigasi tetap: **Beranda / Riwayat / Favorit** — mini player
+  duduk tepat di atasnya, daftar bisa discroll sampai item terakhir.
+  Setiap item satu pemberhentian TalkBack dengan contentDescription
+  jelas dan status terpilih (selected) pada halaman aktif; fungsinya
+  sama persis dengan tab lama.
+
+### Bukti live (komputer/CI, kode aplikasi yang sama persis)
+
+Tes `LiveNetworkProofTest` (env PLA_LIVE=1, workflow sementara yang
+sudah dihapus) menjalankan `YoutubeRepository.search()` asli di CI,
+run 47693953559 ✅:
+
+- "Separuh Aku" → **20 hasil**, pertama: **"Separuh Aku" — NOAH — 267 detik**
+  (via InnerTube Music).
+- "Peterpan Ada Apa Denganmu" → hasil pertama **"Ada Apa Denganmu" —
+  Peterpan — 281 detik**.
+- "Pijat Lutfi Anwar" → hasil pertama dari channel Lutfi sendiri:
+  **"Mengapa Balasanmu Begini" — Lutfi anwar — 240 detik**.
+- **Audio** untuk hasil pertama "Separuh Aku": URL ter-resolve (lapisan
+  Invidious dari IP datacenter), range request → **HTTP 206,
+  content-type audio/webm, 1.024 byte terbaca** → `LIVE_PROOF=PASS`.
+- Repro mentah per jalur (Python, bisa diulang):
+  `liveproof/repro_search_chain.py`; tes live tertulis di repo:
+  `app/src/test/java/com/pla/player/LiveNetworkProofTest.kt`.
+- Tes logika baru: `SearchChainTest` (kosong → lanjut fallback; exception
+  → lanjut; semua gagal → pesan gagal jujur + detail; rantai audio) dan
+  `BottomNavTest` (klik tiap item navigasi bawah mengganti daftar, label
+  status, dan status terpilih dengan benar) — lulus di CI pada run final.
+
+### Yang hanya bisa dibuktikan di HP Lutfi (langkah minimal)
+
+1. Pasang APK **PLA-Player** dari run 47694394317, buka aplikasi.
+2. Cari "Separuh Aku" → hasil harus muncul DAN keyboard harus langsung
+   hilang begitu pencarian dimulai.
+3. Ketuk dua kali satu hasil → lagu berbunyi; matikan layar → tetap
+   berbunyi; coba Beranda/Riwayat/Favorit di bilah bawah.
+
+Fokus TalkBack nyata, perilaku keyboard di HP-nya, dan routing audio
+memang hanya terbukti di perangkat; pencarian dari jaringan rumah
+(IP residensial) justru biasanya LEBIH mudah lolos daripada dari IP
+datacenter tempat tes ini dijalankan.
+
 ## Hasil akhir (setelah koreksi workflow, commit `2915a95`)
 
 | Cek | Hasil |
