@@ -1,0 +1,32 @@
+name: Live Proof TMP (delete after run)
+
+on:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  live-proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.5
+
+      - name: Live network proof (real app search chain, 3 queries + audio)
+        run: gradle testDebugUnitTest --tests "com.pla.player.LiveNetworkProofTest" --info --no-daemon 2>&1 | tee live-proof-output.log; test ${PIPESTATUS[0]} -eq 0
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+          PLA_LIVE: "1"
+
+      - name: Show live proof lines
+        if: always()
+        run: grep -a "LIVE_" live-proof-output.log || true

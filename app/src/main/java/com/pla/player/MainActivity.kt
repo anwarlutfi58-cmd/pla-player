@@ -1,9 +1,11 @@
 package com.pla.player
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
@@ -114,8 +116,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Hide the soft keyboard and drop focus from the search field. */
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(searchInput.windowToken, 0)
+        searchInput.clearFocus()
+    }
+
     private fun doSearch() {
         val query = searchInput.text.toString().trim()
+        // Keyboard must disappear as soon as a search starts — both when
+        // the CARI button is tapped and on IME_ACTION_SEARCH — and stay
+        // hidden after results are shown (focus is cleared).
+        hideKeyboard()
         if (query.isBlank()) {
             statusText.text = "Ketik dulu judul lagu yang mau dicari."
             return
@@ -130,10 +143,14 @@ class MainActivity : AppCompatActivity() {
                 QueueManager.setQueue(results)
                 adapter.submit(results)
                 statusText.text =
-                    if (results.isEmpty()) "Tidak ada hasil untuk: $query"
+                    if (results.isEmpty()) "Pencarian gagal dari semua sumber. Periksa internet lalu coba lagi."
                     else "Ditemukan ${results.size} lagu. Pilih satu untuk memutar."
+            } catch (e: SearchFailedException) {
+                // Honest total-failure message (with short per-source
+                // detail) — never disguised as "Tidak ada hasil".
+                statusText.text = e.message
             } catch (e: Exception) {
-                statusText.text = "Pencarian gagal. ${e.message ?: "Periksa koneksi internet lalu coba lagi."}"
+                statusText.text = "Pencarian gagal dari semua sumber. Periksa internet lalu coba lagi. (${e.message ?: "kesalahan tidak diketahui"})"
             } finally {
                 loadingBar.visibility = View.GONE
             }

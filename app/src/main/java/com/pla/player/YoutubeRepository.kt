@@ -1,5 +1,6 @@
 package com.pla.player
 
+import android.util.Log
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.localization.ContentCountry
@@ -8,12 +9,27 @@ import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQu
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 /**
- * Search + audio-stream extraction from YouTube using the open-source
- * NewPipeExtractor (the same approach as NewPipe / ViMusic-family apps).
- * No official YouTube API key is needed. All calls are blocking and must
- * run on a background thread.
+ * Layered YouTube search + audio-stream resolution. No official API key.
+ *
+ * Search chain (perbaikan 2026-12-07 — pencarian di HP Lutfi selalu
+ * kosong karena rantai lama hanya jatuh ke cadangan bila ada EXCEPTION;
+ * hasil KOSONG dari extractor langsung ditampilkan sebagai
+ * "Tidak ada hasil", dan 3 dari 4 instance Invidious hardcoded sudah
+ * mati). Rantai baru, urutan berdasarkan bukti reproduksi live:
+ *   1. InnerTube WEB_REMIX (music.youtube.com) — terbukti 20+ hasil
+ *   2. InnerTube WEB (www.youtube.com)         — terbukti 19+ hasil
+ *   3. NewPipeExtractor                        — terbukti di CI
+ *   4. Invidious (instance dinamis)            — terbukti 20 hasil
+ * Hasil kosong dari satu jalur = LANJUT ke jalur berikutnya. Bila semua
+ * jalur gagal/kosong, [SearchFailedException] dilempar dengan detail
+ * singkat per sumber — aplikasi menampilkan pesan gagal yang jujur,
+ * BUKAN "Tidak ada hasil". Sumber yang berhasil dicatat di log
+ * (tag PLA-Search / PLA-Audio) untuk diagnosa.
+ *
+ * All calls are blocking and must run on a background thread.
  */
 object YoutubeRepository {
+    private const val TAG = "PLA-Search"
     @Volatile private var initialized = false
     private val streamCache = mutableMapOf<String, String>()
 
@@ -26,12 +42,16 @@ object YoutubeRepository {
     }
 
     fun search(query: String): List<Song> {
-        try {
-            return searchViaExtractor(query)
-        } catch (e: Exception) {
-            // Jalur cadangan: Invidious (GET API) bila extractor gagal.
-            return InvidiousFallback.search(query)
-        }
+        val (source, results) = SearchChain.firstNonEmpty(
+            listOf(
+                "InnerTubeMusic" to { InnerTubeClient.searchMusic(query) },
+                "InnerTubeWeb" to { InnerTubeClient.searchWeb(query) },
+                "NewPipe" to { searchViaExtractor(query) },
+                "Invidious" to { InvidiousFallback.search(query) }
+            )
+        )
+        Log.i(TAG, "search '$query' OK via $source: ${results.size} results, first='${results.firstOrNull()?.title}'")
+        return results
     }
 
     private fun searchViaExtractor(query: String): List<Song> {
@@ -61,14 +81,16 @@ object YoutubeRepository {
     /** Resolve a direct audio-only stream URL (highest bitrate) for a song. */
     fun resolveAudioUrl(song: Song): String {
         streamCache[song.id]?.let { return it }
-        try {
-            return resolveViaExtractor(song)
-        } catch (e: Exception) {
-            // Jalur cadangan: Invidious adaptiveFormats (terverifikasi live).
-            val url = InvidiousFallback.resolveAudioUrl(song.id)
-            streamCache[song.id] = url
-            return url
-        }
+        val (source, url) = SearchChain.firstSuccess(
+            listOf(
+                "NewPipe" to { resolveViaExtractor(song) },
+                "Invidious" to { InvidiousFallback.resolveAudioUrl(song.id) },
+                "InnerTube" to { InnerTubeClient.resolveAudioUrl(song.id) }
+            )
+        )
+        Log.i(TAG, "audio '${song.title}' OK via $source")
+        streamCache[song.id] = url
+        return url
     }
 
     private fun resolveViaExtractor(song: Song): String {
@@ -80,9 +102,7 @@ object YoutubeRepository {
             .filter { !it.content.isNullOrBlank() }
             .maxByOrNull { it.bitrate }
             ?: throw IllegalStateException("Aliran audio tidak ditemukan untuk lagu ini.")
-        val url = best.content
-        streamCache[song.id] = url
-        return url
+        return best.content
     }
 
     fun clearCachedStream(song: Song) {
