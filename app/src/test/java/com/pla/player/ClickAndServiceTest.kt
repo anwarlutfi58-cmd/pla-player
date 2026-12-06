@@ -27,7 +27,8 @@ class ClickAndServiceTest {
 
     @Test
     fun everyResultRowIsClickableAndAnnouncesAsOneUnit() {
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val appCtx = ApplicationProvider.getApplicationContext<Context>()
+        val ctx = android.view.ContextThemeWrapper(appCtx, R.style.Theme_PLAPlayer)
         val songs = listOf(song("a"), song("b"), song("c"))
         var clicked = -99
         val adapter = SongAdapter(songs) { clicked = it }

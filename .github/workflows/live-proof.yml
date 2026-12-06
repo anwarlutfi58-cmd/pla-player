@@ -34,10 +34,12 @@ jobs:
           curl -sL -o okio.jar "https://repo1.maven.org/maven2/com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar"
           curl -sL -o kotlin-stdlib.jar "https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.22/kotlin-stdlib-1.9.22.jar"
           curl -sL -o annotations.jar "https://repo1.maven.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0.jar"
+          curl -sL -o json.jar "https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar"
           ls -la
 
       - name: Compile and run live search + stream test
         run: |
+          set -o pipefail
           cd liveproof
           CP=$(ls libs/*.jar | tr '\n' ':')
           javac -cp "$CP" LiveTest.java

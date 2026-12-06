@@ -26,6 +26,15 @@ object YoutubeRepository {
     }
 
     fun search(query: String): List<Song> {
+        try {
+            return searchViaExtractor(query)
+        } catch (e: Exception) {
+            // Jalur cadangan: Invidious (GET API) bila extractor gagal.
+            return InvidiousFallback.search(query)
+        }
+    }
+
+    private fun searchViaExtractor(query: String): List<Song> {
         ensureInit()
         val service = NewPipe.getService(ServiceList.YouTube.serviceId)
         val handler = service.searchQHFactory.fromQuery(
@@ -52,6 +61,17 @@ object YoutubeRepository {
     /** Resolve a direct audio-only stream URL (highest bitrate) for a song. */
     fun resolveAudioUrl(song: Song): String {
         streamCache[song.id]?.let { return it }
+        try {
+            return resolveViaExtractor(song)
+        } catch (e: Exception) {
+            // Jalur cadangan: Invidious adaptiveFormats (terverifikasi live).
+            val url = InvidiousFallback.resolveAudioUrl(song.id)
+            streamCache[song.id] = url
+            return url
+        }
+    }
+
+    private fun resolveViaExtractor(song: Song): String {
         ensureInit()
         val service = NewPipe.getService(ServiceList.YouTube.serviceId)
         val extractor = service.getStreamExtractor(song.pageUrl)

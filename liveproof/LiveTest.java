@@ -65,24 +65,63 @@ public class LiveTest {
         if (items.isEmpty()) throw new IllegalStateException("No search results");
 
         StreamInfoItem first = items.get(0);
-        StreamExtractor stream = service.getStreamExtractor(first.getUrl());
-        stream.fetchPage();
-        System.out.println("VIDEO_TITLE=" + stream.getName());
-        System.out.println("VIDEO_DURATION_SEC=" + stream.getLength());
-        List<AudioStream> audios = stream.getAudioStreams();
-        System.out.println("AUDIO_STREAMS=" + audios.size());
-        AudioStream best = null;
-        for (AudioStream a : audios) {
-            System.out.println("AUDIO_OPTION=" + a.getFormat() + " bitrate=" + a.getBitrate() + " codec=" + a.getCodec());
-            if (best == null || a.getBitrate() > best.getBitrate()) best = a;
+        String audioUrl = null;
+        long bestBitrate = -1;
+        try {
+            StreamExtractor stream = service.getStreamExtractor(first.getUrl());
+            stream.fetchPage();
+            System.out.println("VIDEO_TITLE=" + stream.getName());
+            System.out.println("VIDEO_DURATION_SEC=" + stream.getLength());
+            List<AudioStream> audios = stream.getAudioStreams();
+            System.out.println("AUDIO_STREAMS=" + audios.size());
+            AudioStream best = null;
+            for (AudioStream a : audios) {
+                System.out.println("AUDIO_OPTION=" + a.getFormat() + " bitrate=" + a.getBitrate() + " codec=" + a.getCodec());
+                if (best == null || a.getBitrate() > best.getBitrate()) best = a;
+            }
+            if (best == null) throw new IllegalStateException("No audio streams");
+            audioUrl = best.getContent();
+            bestBitrate = best.getBitrate();
+            System.out.println("STREAM_SOURCE=NewPipeExtractor");
+            System.out.println("BEST_AUDIO=" + best.getFormat() + " bitrate=" + best.getBitrate());
+        } catch (Exception extractorError) {
+            // Fallback path, same as the app: Invidious adaptiveFormats.
+            System.out.println("STREAM_SOURCE=InvidiousFallback (extractor error: " + extractorError.getMessage() + ")");
+            String vid = first.getUrl().split("v=")[1].split("&")[0];
+            String[] instances = {"https://yt.chocolatemoo53.com", "https://inv.nadeko.net", "https://invidious.nerdvpn.de"};
+            Exception last = null;
+            for (String base : instances) {
+                try {
+                    okhttp3.Request rq = new okhttp3.Request.Builder()
+                            .url(base + "/api/v1/videos/" + vid + "?fields=title,lengthSeconds,adaptiveFormats")
+                            .header("User-Agent", "PLA Player LiveProof").build();
+                    try (okhttp3.Response rp = new OkHttpClient().newCall(rq).execute()) {
+                        if (!rp.isSuccessful()) throw new IllegalStateException("HTTP " + rp.code());
+                        org.json.JSONObject json = new org.json.JSONObject(rp.body().string());
+                        System.out.println("VIDEO_TITLE=" + json.optString("title"));
+                        System.out.println("VIDEO_DURATION_SEC=" + json.optLong("lengthSeconds"));
+                        org.json.JSONArray fmts = json.getJSONArray("adaptiveFormats");
+                        int count = 0;
+                        for (int i = 0; i < fmts.length(); i++) {
+                            org.json.JSONObject f = fmts.getJSONObject(i);
+                            if (!f.optString("type").startsWith("audio")) continue;
+                            count++;
+                            long br = f.optLong("bitrate", 0);
+                            System.out.println("AUDIO_OPTION=" + f.optString("container") + " bitrate=" + br + " codec=" + f.optString("encoding"));
+                            if (br > bestBitrate) { bestBitrate = br; audioUrl = f.optString("url"); }
+                        }
+                        System.out.println("AUDIO_STREAMS=" + count);
+                        if (audioUrl != null) break;
+                    }
+                } catch (Exception e) { last = e; }
+            }
+            if (audioUrl == null) throw new IllegalStateException("Fallback also failed", last);
+            System.out.println("BEST_AUDIO bitrate=" + bestBitrate);
         }
-        if (best == null) throw new IllegalStateException("No audio streams");
-        String url = best.getContent();
-        System.out.println("BEST_AUDIO=" + best.getFormat() + " bitrate=" + best.getBitrate());
 
         // Range-request proof: the audio URL must actually serve audio bytes.
         OkHttpClient http = new OkHttpClient();
-        okhttp3.Request req = new okhttp3.Request.Builder().url(url)
+        okhttp3.Request req = new okhttp3.Request.Builder().url(audioUrl)
                 .header("Range", "bytes=0-1023").build();
         try (okhttp3.Response resp = http.newCall(req).execute()) {
             ResponseBody body = resp.body();
