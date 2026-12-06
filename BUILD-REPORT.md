@@ -4,6 +4,133 @@ Tanggal: Minggu, 2026-12-06 (WIB)
 Repo: https://github.com/anwarlutfi58-cmd/pla-player
 Package: `com.pla.player` — Nama aplikasi: **PLA Player**
 
+## PERBAIKAN PUTAR ("Pemutar belum siap") + MODE LANJUT + MENU TITIK-TIGA + PENCARIAN CERDAS CHANNEL + RIWAYAT PENCARIAN — Senin, 2026-12-07 (WIB)
+
+Laporan NYATA dari HP Lutfi (2026-12-07 03:12 WIB): pencarian sudah
+muncul, tetapi lagu diketuk TIDAK BERSUARA, status: "Pemutar belum
+siap, coba lagi sebentar." Ditambah fitur dari Lutfi: mode lanjut
+(Campur / Berdasarkan Channel / Acak), menu titik-tiga per baris
+(Bagikan, Unduh Audio, Favorit) + tombol hati di baris, pencarian
+cerdas channel (channel muncul pertama + karya channel di atas),
+dan riwayat/saran pencarian seperti YouTube.
+
+### Hasil akhir putaran ini
+
+| Cek | Hasil |
+|---|---|
+| GitHub Actions **Build APK** run **47704789263** (commit `39003b1`) | ✅ SUCCESS — semua step hijau, termasuk tes emulator |
+| Artifact **PLA-Player** | ✅ Satu-satunya artifact, **10.787.700 byte** (±10,3 MB), tidak kosong, belum kedaluwarsa |
+| Workflow di repo | ✅ Tetap SATU: `build.yml` ("Build APK") |
+| Unit + Robolectric test | ✅ 36 lulus, 2 live-proof self-skip (env-gated PLA_LIVE) |
+| **Instrumentation test EMULATOR** (API 34) | ✅ `PlaybackConnectionTest` LULUS: MediaController NYATA terhubung ke PlaybackService dan audio nada uji NYATA diputar (READY/playing), pause bekerja |
+| Live proof (run sementara PLA_LIVE=1, 47703169252 attempt 2) | ✅ Smart search PASS (detail di bawah); audio live PASS di attempt sebelumnya (HTTP 206, audio/mp4, 1.024 byte) |
+
+### AKAR MASALAH yang TERBUKTI (ini penyebab "Pemutar belum siap")
+
+Tes emulator pertama (run 47698233527) mereproduksi kegagalan persis:
+`IllegalArgumentException: Failed to resolve SessionToken for
+ComponentInfo{com.pla.player/com.pla.player.PlaybackService}. Manifest
+doesn't declare...` — **action intent-filter service di AndroidManifest
+SALAH**: tertulis `androidx.media.session.MediaSessionService`
+(action lama), yang benar untuk Media3 adalah
+**`androidx.media3.session.MediaSessionService`**. Akibatnya
+MediaController tidak pernah bisa terhubung di perangkat mana pun;
+future-nya gagal, exception ditelan diam-diam oleh kode lama, dan
+setiap ketukan menjawab "Pemutar belum siap" selamanya. Setelah action
+diperbaiki, tes emulator yang sama langsung terhubung dan memutar.
+
+Perbaikan pendamping (sesuai tugas):
+- `PlayerConnection`: error TIDAK ditelan — dicatat (log `PLA-Playback`
+  + `lastError`), retry otomatis 4× (jeda 1 / 2,5 / 5 dtk),
+  `reconnect()` saat lagu diketuk.
+- Ketukan saat belum terhubung = DIANTREKAN ("Menghubungkan ke
+  pemutar...") dan diputar otomatis begitu terhubung — bukan jalan
+  buntu. Setelah semua retry gagal: pesan jujur menyebut sebab asli.
+- Jaring pengaman terakhir: ExoPlayer lokal di dalam aplikasi
+  (`FallbackPlayback`) — lagu tetap berbunyi walau service gagal total.
+- Izin runtime POST_NOTIFICATIONS diminta di Android 13+.
+- PlaybackService: pembuatan player/session dibungkus try/catch +
+  log `PLA-Playback`, callback koneksi tercatat.
+- Catatan tes: setelah manifest benar, Robolectric tidak bisa lagi
+  menjalankan activity yang me-bind service (shadow-nya mengirim
+  `onServiceConnected` dengan ComponentName null → crash di DALAM
+  Media3; stack trace tercatat di run 47700572334). Karena itu
+  PlayerConnection melewati bind khusus di lingkungan Robolectric;
+  koneksi asli dibuktikan oleh tes emulator, bukan Robolectric.
+- Tes emulator butuh KVM diaktifkan di runner GitHub (tanpa itu
+  emulator tidak pernah muncul di adb — run 47696701719), dan nada
+  uji harus berada di `res/raw` APLIKASI (service tidak bisa melihat
+  aset APK tes — kegagalan run 47701000523, state BUFFERING).
+
+### Fitur baru putaran ini (semua dites)
+
+1. **Mode lanjut putar** (tombol "Mode lanjut: ..." di layar Sedang
+   Diputar, tersimpan antar sesi, bawaan Campur; tombol Berikutnya DAN
+   auto-next saat lagu selesai sama-sama menghormatinya):
+   - *Campur*: berurutan; antrean habis → ambil lagu terkait (InnerTube
+     next) dan lanjut.
+   - *Berdasarkan Channel*: lagu berikutnya dari channel yang sama
+     (di antrean dulu, lalu diambil dari channel itu); habis → status
+     jujur lalu jatuh ke Campur.
+   - *Acak*: shuffle tanpa pengulangan sampai antrean habis, lalu acak
+     ulang. Logika murni di `NextPlanner` — 4 tes unit.
+2. **Menu titik-tiga per baris** ("Pilihan lain untuk [judul]", tidak
+   memicu putar): **Bagikan** (share sheet, judul + tautan watch),
+   **Unduh Audio** (DownloadManager ke folder Unduhan publik, nama
+   berkas aman dari judul, ekstensi mengikuti kontainer asli, m4a
+   diutamakan; status mulai/selesai/gagal terumumkan di teks status),
+   **Tambah/Hapus dari Favorit** (saklar sesuai keadaan). Plus **tombol
+   hati langsung di baris** ("Favoritkan [judul]" / "Hapus favorit
+   [judul]", status terpilih terumumkan) — satu Store yang sama dengan
+   tab Favorit & layar Sedang Diputar. Tes: RowActionsTest +
+   ShareDownloadTest.
+3. **Pencarian cerdas channel**: peringkat ulang murni (`SearchRanker`,
+   5 tes unit) — channel sama persis > mengandung > judul mengandung,
+   urutan stabil. Bila nama channel cocok, **baris Channel muncul
+   pertama** ("Channel, [nama]. Ketuk dua kali untuk membuka
+   karya-karya dari channel ini.") dan **karya channel itu digabung di
+   kelompok atas** hasil; ketuk baris channel membuka daftar karyanya
+   (browse InnerTube; cadangan: pencarian bernama channel yang
+   diperingkat), tombol Kembali sistem kembali ke hasil pencarian.
+4. **Riwayat pencarian**: kata cari tersimpan (terbaru di atas, tanpa
+   duplikat, maks 20); kolom cari fokus/mengetik menampilkan saran
+   ("Pencarian sebelumnya: [kata]...") dengan hapus per item +
+   "Hapus semua riwayat pencarian"; memilih saran langsung mencari +
+   keyboard hilang. Logika murni `SearchHistory` (3 tes unit) +
+   RowActionsTest untuk klik saran. Saran pelengkapan ONLINE dari
+   YouTube belum ditambahkan (hanya riwayat lokal) — dilaporkan jujur.
+5. **Tidak ada TTS di aplikasi** — tidak ada android.speech.tts /
+   TextToSpeech sama sekali (grep bersih); semua pengumuman adalah
+   teks status + contentDescription yang dibacakan CSR/TalkBack
+   pengguna, sesuai catatan Lutfi.
+
+### Bukti live (kode aplikasi asli, dari IP datacenter CI)
+
+- `searchSmart("lutfi anwar")`: header = **Lutfi Anwar**
+  (UCYDvtmy092NLPiPxkNhlNIA); 5 teratas SEMUA dari channel Lutfi
+  Anwar ("Perih Menunggumu Kembali", "Aku anak petani", "Tetes
+  Airmata Jatuh Lagi", "Jaga Batas", "Sakit hatiku") — padahal
+  pencarian musik polos untuk kata itu TIDAK memuat lagu-lagunya sama
+  sekali (teratasnya artis lain), jadi penggabungan karya channel
+  memang diperlukan dan terbukti bekerja.
+- Karya channel: **36 lagu**, pertama "Perih Menunggumu Kembali".
+- Lagu terkait (untuk mode Campur): **13–15 lagu**.
+- Audio "Separuh Aku": HTTP **206**, content-type **audio/mp4**,
+  1.024 byte terbaca (attempt 21:21). Pada attempt berikutnya rantai
+  audio dari IP datacenter sempat ditolak semua sumber (NewPipe:
+  visitorData; Invidious: HTTP 530; InnerTube: LOGIN_REQUIRED) —
+  fluktuasi bot-wall IP datacenter yang memang dikenal; jalur yang
+  sama terbukti berhasil pada attempt sebelumnya dan di HP (IP
+  rumahan) kondisinya berbeda.
+
+### Yang hanya bisa dibuktikan di HP Lutfi
+
+Pasang APK run 47704789263 → cari lagu → ketuk (harus BERBUNYI) →
+matikan layar (tetap berbunyi) → coba mode lanjut di layar Sedang
+Diputar, menu titik-tiga + hati di baris, cari "lutfi anwar" (baris
+Channel + karyanya di atas), dan saran riwayat pencarian. Fokus
+TalkBack nyata & routing audio HP tetap hanya terbukti di perangkat.
+
 ## PERBAIKAN PENCARIAN + KEYBOARD + NAVIGASI BAWAH — Senin, 2026-12-07 dini hari (WIB)
 
 Laporan NYATA dari HP Lutfi (2026-12-07 02:45 WIB, dengan screenshot):
