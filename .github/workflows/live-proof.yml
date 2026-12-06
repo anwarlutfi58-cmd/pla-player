@@ -1,0 +1,50 @@
+name: Live Proof (YouTube search + audio stream)
+
+# Real end-to-end proof on a normal network: runs NewPipeExtractor (the same
+# library the app uses) to search YouTube and resolve + fetch an audio stream.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'liveproof/**'
+      - '.github/workflows/live-proof.yml'
+
+jobs:
+  live-proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Download extractor jars
+        run: |
+          mkdir -p liveproof/libs
+          cd liveproof/libs
+          curl -sL -o extractor.jar "https://jitpack.io/com/github/TeamNewPipe/NewPipeExtractor/extractor/v0.24.8/extractor-v0.24.8.jar"
+          curl -sL -o timeago.jar "https://jitpack.io/com/github/TeamNewPipe/NewPipeExtractor/timeago-parser/v0.24.8/timeago-parser-v0.24.8.jar"
+          curl -sL -o nanojson.jar "https://jitpack.io/com/github/TeamNewPipe/nanojson/1d9e1aea9049fc9f85e68b43ba39fe7be1c1f751/nanojson-1d9e1aea9049fc9f85e68b43ba39fe7be1c1f751.jar"
+          curl -sL -o jsoup.jar "https://repo1.maven.org/maven2/org/jsoup/jsoup/1.21.1/jsoup-1.21.1.jar"
+          curl -sL -o rhino.jar "https://repo1.maven.org/maven2/org/mozilla/rhino/1.8.0/rhino-1.8.0.jar"
+          curl -sL -o okhttp.jar "https://repo1.maven.org/maven2/com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar"
+          curl -sL -o okio.jar "https://repo1.maven.org/maven2/com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar"
+          curl -sL -o kotlin-stdlib.jar "https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.22/kotlin-stdlib-1.9.22.jar"
+          curl -sL -o annotations.jar "https://repo1.maven.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0.jar"
+          ls -la
+
+      - name: Compile and run live search + stream test
+        run: |
+          cd liveproof
+          CP=$(ls libs/*.jar | tr '\n' ':')
+          javac -cp "$CP" LiveTest.java
+          java -cp "$CP:." LiveTest "Peterpan Ada Apa Denganmu" | tee live-proof.log
+
+      - name: Upload live proof log
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-proof-log
+          path: liveproof/live-proof.log

@@ -29,7 +29,7 @@ class ClickAndServiceTest {
     fun everyResultRowIsClickableAndAnnouncesAsOneUnit() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val songs = listOf(song("a"), song("b"), song("c"))
-        var clicked = -1
+        var clicked = -99
         val adapter = SongAdapter(songs) { clicked = it }
         val parent = FrameLayout(ctx)
         for (i in songs.indices) {
@@ -37,7 +37,7 @@ class ClickAndServiceTest {
             adapter.onBindViewHolder(holder, i)
             assertTrue(holder.itemView.contentDescription.contains("Judul ${songs[i].id}"))
             assertTrue(holder.itemView.contentDescription.contains("3:05"))
-            clicked = -1
+            clicked = -99
             assertTrue("row $i must be clickable", holder.itemView.performClick())
             assertEquals(i, clicked)
         }

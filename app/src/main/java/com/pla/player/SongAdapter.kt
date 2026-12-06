@@ -42,7 +42,10 @@ class SongAdapter(
         }
         // One row = one complete TalkBack announcement.
         holder.itemView.contentDescription = song.announcement()
-        holder.itemView.setOnClickListener { onClick(holder.bindingAdapterPosition) }
+        holder.itemView.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            onClick(if (pos != RecyclerView.NO_POSITION) pos else position)
+        }
     }
 
     override fun getItemCount(): Int = songs.size
