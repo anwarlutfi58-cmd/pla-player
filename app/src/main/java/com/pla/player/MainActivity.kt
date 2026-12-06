@@ -79,9 +79,12 @@ class MainActivity : AppCompatActivity() {
                 doSearch(); true
             } else false
         }
-        findViewById<Button>(R.id.tabResults).setOnClickListener { showMode(Mode.RESULTS) }
-        findViewById<Button>(R.id.tabHistory).setOnClickListener { showMode(Mode.HISTORY) }
-        findViewById<Button>(R.id.tabFavorites).setOnClickListener { showMode(Mode.FAVORITES) }
+        // Bottom navigation (pola YouTube) — menggantikan deretan tombol
+        // tab lama di atas. Fungsi halamannya sama persis.
+        findViewById<View>(R.id.navHome).setOnClickListener { showMode(Mode.RESULTS) }
+        findViewById<View>(R.id.navHistory).setOnClickListener { showMode(Mode.HISTORY) }
+        findViewById<View>(R.id.navFavorites).setOnClickListener { showMode(Mode.FAVORITES) }
+        updateNavSelection()
 
         miniPlayPause.setOnClickListener { coordinator.togglePlayPause() }
         findViewById<ImageButton>(R.id.miniNext).setOnClickListener { coordinator.playNext() }
@@ -100,8 +103,31 @@ class MainActivity : AppCompatActivity() {
         refreshPlayPauseIcon()
     }
 
+    /**
+     * Mark the active bottom-navigation item as selected (TalkBack
+     * announces the selected state) and highlight its icon + label;
+     * inactive items go back to grey.
+     */
+    private fun updateNavSelection() {
+        val activeColor = android.graphics.Color.WHITE
+        val inactiveColor = android.graphics.Color.parseColor("#AAAAAA")
+        val items = listOf(
+            Triple(R.id.navHome, R.id.navHomeIcon to R.id.navHomeLabel, mode == Mode.RESULTS),
+            Triple(R.id.navHistory, R.id.navHistoryIcon to R.id.navHistoryLabel, mode == Mode.HISTORY),
+            Triple(R.id.navFavorites, R.id.navFavoritesIcon to R.id.navFavoritesLabel, mode == Mode.FAVORITES)
+        )
+        for ((itemId, iconLabel, active) in items) {
+            val item = findViewById<View>(itemId)
+            item.isSelected = active
+            val color = if (active) activeColor else inactiveColor
+            findViewById<ImageView>(iconLabel.first).setColorFilter(color)
+            findViewById<TextView>(iconLabel.second).setTextColor(color)
+        }
+    }
+
     private fun showMode(newMode: Mode) {
         mode = newMode
+        updateNavSelection()
         val songs = when (newMode) {
             Mode.RESULTS -> lastResults
             Mode.HISTORY -> Store.history(this)
@@ -140,6 +166,7 @@ class MainActivity : AppCompatActivity() {
                 val results = withContext(Dispatchers.IO) { YoutubeRepository.search(query) }
                 lastResults = results
                 mode = Mode.RESULTS
+                updateNavSelection()
                 QueueManager.setQueue(results)
                 adapter.submit(results)
                 statusText.text =
