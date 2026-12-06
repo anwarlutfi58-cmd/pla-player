@@ -2,6 +2,7 @@ package com.pla.player
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -12,25 +13,67 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Shared playback logic for MainActivity and NowPlayingActivity:
- * resolves the audio stream on a background thread, then plays it through
- * the shared MediaController. Auto-advances to the next queued song and
- * retries once with a fresh stream URL when a stream expires.
+ * Shared playback logic for MainActivity and NowPlayingActivity.
+ *
+ * Playback paths, in order:
+ *  1. The shared MediaController connected to [PlaybackService]
+ *     (background playback + media notification) — the primary path.
+ *  2. A local ExoPlayer ([FallbackPlayback]) used only when the service
+ *     connection has failed completely after all retries, so a tapped
+ *     song still produces sound instead of a dead-end message.
+ *
+ * When the controller is not connected yet, a tap is QUEUED
+ * ([pendingSong]) and executed automatically as soon as the connection
+ * arrives; the activity is asked to reconnect via [onNeedReconnect].
  */
 class PlayerCoordinator(
     private val appContext: Context,
     private val scope: CoroutineScope,
     private val onSongStarted: (Song) -> Unit,
     private val onStatus: (String) -> Unit,
-    private val onPlaybackStateChanged: () -> Unit
+    private val onPlaybackStateChanged: () -> Unit,
+    private val onNeedReconnect: () -> Unit = {}
 ) : Player.Listener {
 
     var controller: MediaController? = null
+        private set
+
     private var retriedSongId: String? = null
+
+    /** Song tapped while the controller was still connecting. */
+    private var pendingSong: Song? = null
+
+    /** True once the service connection has given up after all retries. */
+    private var serviceFailed = false
+    private var serviceError: String? = null
+
+    private var fallbackListenerAttached = false
 
     fun attach(controller: MediaController) {
         this.controller = controller
         controller.addListener(this)
+        val pending = pendingSong
+        if (pending != null) {
+            pendingSong = null
+            playSong(pending)
+        }
+    }
+
+    /**
+     * Called by PlayerConnection when every connection attempt failed.
+     * A queued tap is rerouted to the local fallback player; future taps
+     * go straight to the fallback instead of dead-ending.
+     */
+    fun onServiceConnectionFailed(error: String) {
+        serviceFailed = true
+        serviceError = error
+        Log.e(PlayerConnection.TAG, "Mengalihkan ke pemutar lokal. Sebab: $error")
+        val pending = pendingSong
+        if (pending != null) {
+            pendingSong = null
+            onStatus("Pemutar latar tidak terhubung ($error). Memutar langsung di aplikasi.")
+            playViaFallback(pending)
+        }
     }
 
     fun playIndex(index: Int) {
@@ -43,42 +86,112 @@ class PlayerCoordinator(
     }
 
     private fun playSong(song: Song) {
-        val ctrl = controller
-        if (ctrl == null) {
-            onStatus("Pemutar belum siap, coba lagi sebentar.")
-            return
+        when {
+            controller != null -> playViaController(song)
+            serviceFailed -> playViaFallback(song)
+            else -> {
+                // Still connecting: queue the tap, nudge a reconnect, and
+                // tell the user honestly what is happening.
+                pendingSong = song
+                onStatus("Menghubungkan ke pemutar...")
+                onNeedReconnect()
+            }
         }
+    }
+
+    private fun mediaItemFor(song: Song, url: String): MediaItem =
+        MediaItem.Builder()
+            .setUri(Uri.parse(url))
+            .setMediaId(song.id)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(song.title)
+                    .setArtist(song.channel)
+                    .setArtworkUri(if (song.thumbnailUrl.isBlank()) null else Uri.parse(song.thumbnailUrl))
+                    .build()
+            )
+            .build()
+
+    private fun playViaController(song: Song) {
+        val ctrl = controller ?: return
         onStatus("Memuat lagu: ${song.title}")
         scope.launch {
             try {
                 val url = withContext(Dispatchers.IO) { YoutubeRepository.resolveAudioUrl(song) }
-                val item = MediaItem.Builder()
-                    .setUri(Uri.parse(url))
-                    .setMediaId(song.id)
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(song.title)
-                            .setArtist(song.channel)
-                            .setArtworkUri(if (song.thumbnailUrl.isBlank()) null else Uri.parse(song.thumbnailUrl))
-                            .build()
-                    )
-                    .build()
-                ctrl.setMediaItem(item)
+                ctrl.setMediaItem(mediaItemFor(song, url))
                 ctrl.prepare()
                 ctrl.play()
-                Store.addToHistory(appContext, song)
-                retriedSongId = null
-                onSongStarted(song)
-                onStatus("Memutar: ${song.title}, oleh ${song.channel}")
+                onPlayed(song)
             } catch (e: Exception) {
                 onStatus("Gagal memutar lagu. ${e.message ?: "Periksa koneksi internet."}")
             }
         }
     }
 
+    private fun playViaFallback(song: Song) {
+        onStatus("Memuat lagu: ${song.title}")
+        scope.launch {
+            try {
+                val url = withContext(Dispatchers.IO) { YoutubeRepository.resolveAudioUrl(song) }
+                val player = FallbackPlayback.get(appContext)
+                attachFallbackListener(player)
+                player.setMediaItem(mediaItemFor(song, url))
+                player.prepare()
+                player.play()
+                onPlayed(song)
+            } catch (e: Exception) {
+                onStatus("Gagal memutar lagu. ${e.message ?: "Periksa koneksi internet."}")
+            }
+        }
+    }
+
+    private fun onPlayed(song: Song) {
+        Store.addToHistory(appContext, song)
+        retriedSongId = null
+        onSongStarted(song)
+        onStatus("Memutar: ${song.title}, oleh ${song.channel}")
+    }
+
+    private fun attachFallbackListener(player: Player) {
+        if (fallbackListenerAttached) return
+        fallbackListenerAttached = true
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) playNext()
+                this@PlayerCoordinator.onPlaybackStateChanged()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                this@PlayerCoordinator.onPlaybackStateChanged()
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                handleStreamError()
+            }
+        })
+    }
+
+    // --- Transport controls: controller first, fallback player second. ---
+
+    private fun activePlayer(): Player? = controller ?: FallbackPlayback.peek()
+
+    fun isPlaying(): Boolean = activePlayer()?.isPlaying == true
+
+    fun currentPositionMs(): Long = activePlayer()?.currentPosition ?: 0L
+
+    fun durationMs(): Long = activePlayer()?.duration ?: 0L
+
+    fun seekTo(positionMs: Long) {
+        activePlayer()?.seekTo(positionMs)
+    }
+
     fun togglePlayPause() {
-        val ctrl = controller ?: return
-        if (ctrl.isPlaying) ctrl.pause() else ctrl.play()
+        val player = activePlayer() ?: run {
+            // Nothing connected yet: re-try connecting a queued/current song.
+            QueueManager.current?.let { playSong(it) }
+            return
+        }
+        if (player.isPlaying) player.pause() else player.play()
         onPlaybackStateChanged()
     }
 
@@ -100,6 +213,8 @@ class PlayerCoordinator(
         playIndex(prev)
     }
 
+    // --- MediaController listener (service path). ---
+
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_ENDED) {
             playNext()
@@ -112,13 +227,17 @@ class PlayerCoordinator(
     }
 
     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+        handleStreamError()
+    }
+
+    private fun handleStreamError() {
         val song = QueueManager.current
         if (song != null && retriedSongId != song.id) {
             // Stream URLs expire; drop the cached URL and try once more.
             retriedSongId = song.id
             YoutubeRepository.clearCachedStream(song)
             onStatus("Aliran lagu terputus, mencoba memuat ulang.")
-            playSong(song)
+            if (controller != null) playViaController(song) else playViaFallback(song)
         } else {
             onStatus("Gagal memutar lagu. Aliran mungkin sudah kedaluwarsa atau koneksi bermasalah.")
         }

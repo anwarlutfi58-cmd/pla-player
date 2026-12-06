@@ -56,13 +56,18 @@ class NowPlayingActivity : AppCompatActivity() {
             scope = lifecycleScope,
             onSongStarted = { bindSong() },
             onStatus = { msg -> statusText.text = msg },
-            onPlaybackStateChanged = { refreshPlayPauseIcon(); bindIfChanged() }
+            onPlaybackStateChanged = { refreshPlayPauseIcon(); bindIfChanged() },
+            onNeedReconnect = { connection?.reconnect() }
         )
-        connection = PlayerConnection(this) { controller ->
-            coordinator.attach(controller)
-            bindSong()
-            refreshPlayPauseIcon()
-        }
+        connection = PlayerConnection(
+            this,
+            onConnected = { controller ->
+                coordinator.attach(controller)
+                bindSong()
+                refreshPlayPauseIcon()
+            },
+            onFailed = { error -> coordinator.onServiceConnectionFailed(error) }
+        )
 
         playPause.setOnClickListener { coordinator.togglePlayPause() }
         findViewById<ImageButton>(R.id.npNext).setOnClickListener { coordinator.playNext() }
@@ -80,7 +85,7 @@ class NowPlayingActivity : AppCompatActivity() {
             override fun onStartTrackingTouch(sb: SeekBar?) { seeking = true }
             override fun onStopTrackingTouch(sb: SeekBar?) {
                 seeking = false
-                coordinator.controller?.seekTo((sb?.progress ?: 0).toLong())
+                coordinator.seekTo((sb?.progress ?: 0).toLong())
             }
         })
 
@@ -121,21 +126,21 @@ class NowPlayingActivity : AppCompatActivity() {
     }
 
     private fun refreshPlayPauseIcon() {
-        val playing = coordinator.controller?.isPlaying == true
+        val playing = coordinator.isPlaying()
         playPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         playPause.contentDescription = if (playing) getString(R.string.pause) else getString(R.string.play)
     }
 
     private fun updateProgress() {
-        val ctrl = coordinator.controller ?: return
         if (!seeking) {
-            val pos = ctrl.currentPosition
+            val pos = coordinator.currentPositionMs()
+            val dur = coordinator.durationMs()
             if (pos >= 0) {
-                if (seek.max <= 0 || ctrl.duration > 0) seek.max = ctrl.duration.toInt()
+                if (seek.max <= 0 || dur > 0) seek.max = dur.toInt()
                 seek.progress = pos.toInt().coerceIn(0, seek.max.coerceAtLeast(0))
                 elapsed.text = Song.formatDuration(pos / 1000)
             }
-            if (ctrl.duration > 0) duration.text = Song.formatDuration(ctrl.duration / 1000)
+            if (dur > 0) duration.text = Song.formatDuration(dur / 1000)
         }
         refreshPlayPauseIcon()
     }

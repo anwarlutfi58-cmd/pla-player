@@ -65,13 +65,19 @@ class MainActivity : AppCompatActivity() {
             scope = lifecycleScope,
             onSongStarted = { song -> showMiniPlayer(song) },
             onStatus = { msg -> statusText.text = msg },
-            onPlaybackStateChanged = { refreshPlayPauseIcon() }
+            onPlaybackStateChanged = { refreshPlayPauseIcon() },
+            onNeedReconnect = { connection?.reconnect() }
         )
-        connection = PlayerConnection(this) { controller ->
-            coordinator.attach(controller)
-            QueueManager.current?.let { showMiniPlayer(it) }
-            refreshPlayPauseIcon()
-        }
+        connection = PlayerConnection(
+            this,
+            onConnected = { controller ->
+                coordinator.attach(controller)
+                QueueManager.current?.let { showMiniPlayer(it) }
+                refreshPlayPauseIcon()
+            },
+            onFailed = { error -> coordinator.onServiceConnectionFailed(error) }
+        )
+        requestNotificationPermissionIfNeeded()
 
         findViewById<Button>(R.id.searchButton).setOnClickListener { doSearch() }
         searchInput.setOnEditorActionListener { _, actionId, _ ->
@@ -203,9 +209,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshPlayPauseIcon() {
-        val playing = coordinator.controller?.isPlaying == true
+        val playing = coordinator.isPlaying()
         miniPlayPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         miniPlayPause.contentDescription = if (playing) getString(R.string.pause) else getString(R.string.play)
+    }
+
+    /**
+     * Android 13+ needs a runtime grant for the media playback
+     * notification. Asked once, with the standard system dialog (fully
+     * TalkBack-operable); playback itself does not depend on the answer.
+     */
+    private fun requestNotificationPermissionIfNeeded() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_POST_NOTIFICATIONS
+            )
+        }
+    }
+
+    companion object {
+        private const val REQUEST_POST_NOTIFICATIONS = 1001
     }
 
     override fun onDestroy() {

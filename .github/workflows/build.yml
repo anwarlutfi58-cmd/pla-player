@@ -27,6 +27,20 @@ jobs:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
+      # End-to-end proof on a REAL emulator: a MediaController must really
+      # connect to PlaybackService and really play audio. Robolectric
+      # cannot prove this (no real service), which is exactly how the
+      # "Pemutar belum siap" bug slipped through before — so this step
+      # gates the APK: if it fails, no artifact is produced.
+      - name: Instrumentation test on emulator (MediaController -> PlaybackService -> audio plays)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: Nexus 6
+          disable-animations: true
+          script: gradle connectedDebugAndroidTest --stacktrace --no-daemon
+
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace --no-daemon
         env:
