@@ -73,6 +73,31 @@ object YoutubeRepository {
     }
 
     /**
+     * Full smart search used by the UI: when a channel header matches,
+     * the channel's OWN works are merged at the very top (above the
+     * ranked results), so searching a channel name really does start
+     * with that channel's songs — proven live for "lutfi anwar", whose
+     * songs do not appear in the plain music search at all (the top
+     * plain results are other artists), while the channel browse does
+     * return his works.
+     */
+    fun searchSmart(query: String): Pair<ChannelResult?, List<Song>> {
+        val (header, ranked) = searchRanked(query)
+        if (header == null) return header to ranked
+        return try {
+            val works = channelSongs(header)
+            if (works.isEmpty()) return header to ranked
+            val known = works.map { it.id }.toHashSet()
+            val merged = works + ranked.filter { it.id !in known }
+            Log.i(TAG, "searchSmart '$query': ${works.size} karya channel di atas, total ${merged.size}")
+            header to merged
+        } catch (e: Exception) {
+            Log.i(TAG, "searchSmart gabung karya channel gagal untuk '$query': ${e.message}")
+            header to ranked
+        }
+    }
+
+    /**
      * Songs/works of a channel: InnerTube browse of the channel page
      * first; when that yields nothing, a ranked search for the channel
      * name (same-channel songs filtered to the top) as honest fallback.

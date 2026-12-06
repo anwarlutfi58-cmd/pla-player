@@ -295,7 +295,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val (header, results) = withContext(Dispatchers.IO) {
-                    YoutubeRepository.searchRanked(query)
+                    YoutubeRepository.searchSmart(query)
                 }
                 lastResults = results
                 channelHeader = header

@@ -73,7 +73,7 @@ class LiveNetworkProofTest {
     fun liveSmartSearchChannelWorksAndRelated() {
         assumeTrue("PLA_LIVE != 1 — live proof dilewati", System.getenv("PLA_LIVE") == "1")
 
-        val (header, ranked) = YoutubeRepository.searchRanked("lutfi anwar")
+        val (header, ranked) = YoutubeRepository.searchSmart("lutfi anwar")
         println("LIVE_SMART_HEADER=${header?.name} | id=${header?.id}")
         println("LIVE_SMART_TOP5=" + ranked.take(5).joinToString(" ;; ") { "${it.title} | ${it.channel}" })
         assertTrue("Hasil pencarian kosong", ranked.isNotEmpty())
