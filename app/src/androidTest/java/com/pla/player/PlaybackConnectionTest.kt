@@ -24,9 +24,11 @@ import java.util.concurrent.TimeUnit
  * Robolectric can never prove this (there is no real service there), so
  * this instrumentation test runs on a real emulator in CI. It uses the
  * app's own [PlayerConnection] (with its retry + error reporting), then
- * plays a bundled 3-second tone (asset:///tone.wav) through the connected
- * controller and asserts the player reaches READY / playing, and that
- * pause works.
+ * plays a bundled 2-second tone (R.raw.tone — a MAIN-app raw resource,
+ * because the PlaybackService runs in the app process and can only see
+ * the app's own assets/resources, never the test APK's) through the
+ * connected controller and asserts the player reaches READY / playing,
+ * and that pause works.
  */
 @RunWith(AndroidJUnit4::class)
 class PlaybackConnectionTest {
@@ -68,7 +70,8 @@ class PlaybackConnectionTest {
 
         // Play the bundled tone through the SERVICE's player.
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            ctrl.setMediaItem(MediaItem.Builder().setUri(Uri.parse("asset:///tone.wav")).build())
+            val uri = Uri.parse("android.resource://${context.packageName}/${R.raw.tone}")
+            ctrl.setMediaItem(MediaItem.Builder().setUri(uri).build())
             ctrl.prepare()
             ctrl.play()
         }
@@ -77,16 +80,18 @@ class PlaybackConnectionTest {
         val deadline = System.currentTimeMillis() + 30_000
         var state = Player.STATE_IDLE
         var playing = false
+        var error: String? = null
         while (System.currentTimeMillis() < deadline) {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 state = ctrl.playbackState
                 playing = ctrl.isPlaying
+                error = ctrl.playerError?.message
             }
-            if (playing || state == Player.STATE_READY) break
+            if (playing || state == Player.STATE_READY || error != null) break
             Thread.sleep(250)
         }
         assertTrue(
-            "Pemutar harus mencapai READY/playing (state=$state, isPlaying=$playing)",
+            "Pemutar harus mencapai READY/playing (state=$state, isPlaying=$playing, error=$error)",
             playing || state == Player.STATE_READY
         )
 
