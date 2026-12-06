@@ -4,19 +4,47 @@ Tanggal: Minggu, 2026-12-06 (WIB)
 Repo: https://github.com/anwarlutfi58-cmd/pla-player
 Package: `com.pla.player` — Nama aplikasi: **PLA Player**
 
-## Hasil akhir (commit kode final 9e0b01f)
+## Hasil akhir (setelah koreksi workflow, commit `2915a95`)
 
 | Cek | Hasil |
 |---|---|
-| GitHub Actions **Build APK** run 47656081498 | ✅ SUCCESS — https://github.com/anwarlutfi58-cmd/pla-player/actions/runs/47656081498 |
-| Artifact **PLA-Player** | ✅ Ada, 10.723.551 byte (±10,2 MB), tidak kosong |
-| GitHub Actions **Live Proof** run 47656081601 | ✅ SUCCESS, `LIVE_TEST=PASS` — https://github.com/anwarlutfi58-cmd/pla-player/actions/runs/47656081601 |
+| GitHub Actions **Build APK** run 47659290189 | ✅ SUCCESS — https://github.com/anwarlutfi58-cmd/pla-player/actions/runs/47659290189 |
+| Artifact **PLA-Player** | ✅ Satu-satunya artifact di run itu, 10.723.552 byte (±10,2 MB), tidak kosong, belum kedaluwarsa |
+| Workflow di repo | ✅ Tinggal SATU: `.github/workflows/build.yml` ("Build APK") — sama seperti proyek PLA lain |
 | Unit + Robolectric test | ✅ 7/7 lulus di CI (termasuk di run build di atas) |
+
+## Koreksi struktur workflow — Minggu, 2026-12-06 malam (WIB)
+
+Menindaklanjuti teguran Lutfi: sebelumnya repo ini punya DUA workflow —
+`build.yml` (artifact APK) dan `live-proof.yml` (artifact `live-proof-log`,
+berkas log teks). Run Live Proof muncul di daftar Actions aplikasi GitHub
+dan log itu terunduh seolah-olah APK, lalu ditolak ("Artefak bukan berkas
+aplikasi"). Itu kesalahan penempatan kami, bukan kesalahan Lutfi.
+
+Perbaikan (commit `2915a9503484706ad34a13277c55125f3c06e032`, hanya struktur
+workflow — fitur aplikasi tidak diubah sama sekali):
+
+- `.github/workflows/live-proof.yml` DIHAPUS dari repo. Kode `liveproof/`
+  tetap ada sebagai alat tes manual, tetapi tidak lagi menjadi workflow
+  dan tidak mengunggah artifact apa pun.
+- Sekarang `.github/workflows/` berisi tepat satu file, `build.yml`, yang
+  menghasilkan tepat satu artifact: **PLA-Player** (`app-debug.apk`) —
+  persis pola pla-game, pla-Manager, pla-voice-keyboard, dan tts2.
+- Run Actions paling atas sekarang selalu "Build APK" dengan artifact
+  PLA-Player, jadi mudah diunduh dari aplikasi GitHub.
+- Bukti live proof pada bagian (a) di bawah tetap berlaku: tes itu memang
+  pernah dijalankan sebagai workflow Live Proof run 47656081601
+  (`LIVE_TEST=PASS`) sebelum workflow-nya dihapus; yang dihapus hanya
+  workflow/artifact-nya, bukan hasil buktinya.
+- Commit pembaruan laporan ini sendiri bersifat docs-only (`[skip ci]`),
+  supaya run Actions teratas tetap run Build APK 47659290189 di atas.
 
 ## (a) Yang TERBUKTI berfungsi di komputer
 
 ### 1. Pencarian YouTube — LIVE, bukan mock
-Tes `liveproof/LiveTest.java` (workflow `Live Proof`, bisa diulang kapan saja)
+Tes `liveproof/LiveTest.java` (dulu dijalankan lewat workflow `Live Proof`
+yang kini sudah dihapus — lihat bagian koreksi di atas; sekarang tersimpan
+sebagai alat tes manual di folder `liveproof/`, tanpa workflow/artifact)
 memakai library yang sama dengan aplikasi (NewPipeExtractor v0.24.8),
 query contoh: **"Peterpan Ada Apa Denganmu"**.
 
