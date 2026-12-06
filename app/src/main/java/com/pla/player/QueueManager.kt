@@ -1,0 +1,46 @@
+package com.pla.player
+
+/** Simple in-process queue: the current list (search results / history / favorites). */
+object QueueManager {
+    var queue: List<Song> = emptyList()
+        private set
+    var currentIndex: Int = -1
+        private set
+
+    val current: Song? get() = queue.getOrNull(currentIndex)
+    val hasNext: Boolean get() = nextIndex() != -1
+    val hasPrevious: Boolean get() = previousIndex() != -1
+
+    fun setQueue(songs: List<Song>, startIndex: Int = -1) {
+        queue = songs
+        currentIndex = if (startIndex in songs.indices) startIndex else -1
+    }
+
+    fun select(index: Int): Song? {
+        if (index !in queue.indices) return null
+        currentIndex = index
+        return queue[index]
+    }
+
+    /** Index of the next song, or -1 at the end of the queue (no wrap-around). */
+    fun nextIndex(): Int =
+        if (currentIndex >= 0 && currentIndex + 1 < queue.size) currentIndex + 1 else -1
+
+    fun previousIndex(): Int =
+        if (currentIndex > 0) currentIndex - 1 else -1
+
+    fun moveNext(): Song? {
+        val n = nextIndex()
+        return if (n == -1) null else select(n)
+    }
+
+    fun movePrevious(): Song? {
+        val p = previousIndex()
+        return if (p == -1) null else select(p)
+    }
+
+    fun clear() {
+        queue = emptyList()
+        currentIndex = -1
+    }
+}

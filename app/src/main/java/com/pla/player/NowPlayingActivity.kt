@@ -1,0 +1,158 @@
+package com.pla.player
+
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.Button
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import coil.load
+
+/** Full Now Playing screen: big artwork, seek bar, prev/play/next, favorite. */
+class NowPlayingActivity : AppCompatActivity() {
+
+    private lateinit var titleText: TextView
+    private lateinit var channelText: TextView
+    private lateinit var thumb: ImageView
+    private lateinit var seek: SeekBar
+    private lateinit var elapsed: TextView
+    private lateinit var duration: TextView
+    private lateinit var playPause: ImageButton
+    private lateinit var favoriteBtn: Button
+    private lateinit var statusText: TextView
+
+    private var connection: PlayerConnection? = null
+    private lateinit var coordinator: PlayerCoordinator
+    private val handler = Handler(Looper.getMainLooper())
+    private var seeking = false
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            updateProgress()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_now_playing)
+
+        titleText = findViewById(R.id.npTitle)
+        channelText = findViewById(R.id.npChannel)
+        thumb = findViewById(R.id.npThumb)
+        seek = findViewById(R.id.npSeek)
+        elapsed = findViewById(R.id.npElapsed)
+        duration = findViewById(R.id.npDuration)
+        playPause = findViewById(R.id.npPlayPause)
+        favoriteBtn = findViewById(R.id.npFavorite)
+        statusText = findViewById(R.id.npStatus)
+
+        coordinator = PlayerCoordinator(
+            appContext = applicationContext,
+            scope = lifecycleScope,
+            onSongStarted = { bindSong() },
+            onStatus = { msg -> statusText.text = msg },
+            onPlaybackStateChanged = { refreshPlayPauseIcon(); bindIfChanged() }
+        )
+        connection = PlayerConnection(this) { controller ->
+            coordinator.attach(controller)
+            bindSong()
+            refreshPlayPauseIcon()
+        }
+
+        playPause.setOnClickListener { coordinator.togglePlayPause() }
+        findViewById<ImageButton>(R.id.npNext).setOnClickListener { coordinator.playNext() }
+        findViewById<ImageButton>(R.id.npPrev).setOnClickListener { coordinator.playPrevious() }
+        favoriteBtn.setOnClickListener {
+            val song = QueueManager.current ?: return@setOnClickListener
+            val nowFavorite = Store.toggleFavorite(this, song)
+            statusText.text = if (nowFavorite) "Ditambahkan ke favorit: ${song.title}" else "Dihapus dari favorit: ${song.title}"
+            refreshFavoriteButton()
+        }
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) elapsed.text = Song.formatDuration(progress / 1000L)
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) { seeking = true }
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                seeking = false
+                coordinator.controller?.seekTo((sb?.progress ?: 0).toLong())
+            }
+        })
+
+        bindSong()
+    }
+
+    private var boundSongId: String? = null
+
+    private fun bindIfChanged() {
+        val id = QueueManager.current?.id
+        if (id != boundSongId) bindSong()
+    }
+
+    private fun bindSong() {
+        val song = QueueManager.current
+        if (song == null) {
+            titleText.text = "Belum ada lagu yang diputar"
+            channelText.text = ""
+            boundSongId = null
+            return
+        }
+        boundSongId = song.id
+        titleText.text = song.title
+        channelText.text = song.channel
+        if (song.thumbnailUrl.isNotBlank()) thumb.load(song.thumbnailUrl)
+        duration.text = Song.formatDuration(song.durationSeconds)
+        seek.max = (song.durationSeconds * 1000).toInt().coerceAtLeast(0)
+        refreshFavoriteButton()
+        refreshPlayPauseIcon()
+    }
+
+    private fun refreshFavoriteButton() {
+        val song = QueueManager.current
+        val fav = song != null && Store.isFavorite(this, song)
+        val label = if (fav) getString(R.string.favorite_remove) else getString(R.string.favorite_add)
+        favoriteBtn.text = label
+        favoriteBtn.contentDescription = label
+    }
+
+    private fun refreshPlayPauseIcon() {
+        val playing = coordinator.controller?.isPlaying == true
+        playPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        playPause.contentDescription = if (playing) getString(R.string.pause) else getString(R.string.play)
+    }
+
+    private fun updateProgress() {
+        val ctrl = coordinator.controller ?: return
+        if (!seeking) {
+            val pos = ctrl.currentPosition
+            if (pos >= 0) {
+                if (seek.max <= 0 || ctrl.duration > 0) seek.max = ctrl.duration.toInt()
+                seek.progress = pos.toInt().coerceIn(0, seek.max.coerceAtLeast(0))
+                elapsed.text = Song.formatDuration(pos / 1000)
+            }
+            if (ctrl.duration > 0) duration.text = Song.formatDuration(ctrl.duration / 1000)
+        }
+        refreshPlayPauseIcon()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        handler.post(ticker)
+    }
+
+    override fun onStop() {
+        handler.removeCallbacks(ticker)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        connection?.release()
+        connection = null
+        super.onDestroy()
+    }
+}

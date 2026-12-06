@@ -1,0 +1,172 @@
+package com.pla.player
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import coil.load
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Home screen, YouTube / YT Music pattern: search on top, song list with
+ * small thumbnails, mini player bar at the bottom while a song plays.
+ */
+class MainActivity : AppCompatActivity() {
+
+    private enum class Mode { RESULTS, HISTORY, FAVORITES }
+
+    private lateinit var searchInput: EditText
+    private lateinit var statusText: TextView
+    private lateinit var loadingBar: ProgressBar
+    private lateinit var miniPlayer: View
+    private lateinit var miniTitle: TextView
+    private lateinit var miniThumb: ImageView
+    private lateinit var miniPlayPause: ImageButton
+
+    private lateinit var adapter: SongAdapter
+    private var connection: PlayerConnection? = null
+    private lateinit var coordinator: PlayerCoordinator
+    private var mode: Mode = Mode.RESULTS
+    private var lastResults: List<Song> = emptyList()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        searchInput = findViewById(R.id.searchInput)
+        statusText = findViewById(R.id.statusText)
+        loadingBar = findViewById(R.id.loadingBar)
+        miniPlayer = findViewById(R.id.miniPlayer)
+        miniTitle = findViewById(R.id.miniTitle)
+        miniThumb = findViewById(R.id.miniThumb)
+        miniPlayPause = findViewById(R.id.miniPlayPause)
+
+        adapter = SongAdapter(emptyList()) { index -> onSongClicked(index) }
+        val list = findViewById<RecyclerView>(R.id.songList)
+        list.layoutManager = LinearLayoutManager(this)
+        list.adapter = adapter
+
+        coordinator = PlayerCoordinator(
+            appContext = applicationContext,
+            scope = lifecycleScope,
+            onSongStarted = { song -> showMiniPlayer(song) },
+            onStatus = { msg -> statusText.text = msg },
+            onPlaybackStateChanged = { refreshPlayPauseIcon() }
+        )
+        connection = PlayerConnection(this) { controller ->
+            coordinator.attach(controller)
+            QueueManager.current?.let { showMiniPlayer(it) }
+            refreshPlayPauseIcon()
+        }
+
+        findViewById<Button>(R.id.searchButton).setOnClickListener { doSearch() }
+        searchInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                doSearch(); true
+            } else false
+        }
+        findViewById<Button>(R.id.tabResults).setOnClickListener { showMode(Mode.RESULTS) }
+        findViewById<Button>(R.id.tabHistory).setOnClickListener { showMode(Mode.HISTORY) }
+        findViewById<Button>(R.id.tabFavorites).setOnClickListener { showMode(Mode.FAVORITES) }
+
+        miniPlayPause.setOnClickListener { coordinator.togglePlayPause() }
+        findViewById<ImageButton>(R.id.miniNext).setOnClickListener { coordinator.playNext() }
+        miniPlayer.setOnClickListener {
+            if (QueueManager.current != null) {
+                startActivity(Intent(this, NowPlayingActivity::class.java))
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Refresh history/favorites if returning from Now Playing.
+        if (mode != Mode.RESULTS) showMode(mode)
+        QueueManager.current?.let { showMiniPlayer(it) }
+        refreshPlayPauseIcon()
+    }
+
+    private fun showMode(newMode: Mode) {
+        mode = newMode
+        val songs = when (newMode) {
+            Mode.RESULTS -> lastResults
+            Mode.HISTORY -> Store.history(this)
+            Mode.FAVORITES -> Store.favorites(this)
+        }
+        QueueManager.setQueue(songs, QueueManager.current?.let { cur -> songs.indexOfFirst { it.id == cur.id } } ?: -1)
+        adapter.submit(songs)
+        statusText.text = when (newMode) {
+            Mode.RESULTS -> if (songs.isEmpty()) getString(R.string.status_ready) else "Hasil pencarian: ${songs.size} lagu."
+            Mode.HISTORY -> if (songs.isEmpty()) "Riwayat putar masih kosong." else "Riwayat putar: ${songs.size} lagu."
+            Mode.FAVORITES -> if (songs.isEmpty()) "Belum ada lagu favorit." else "Lagu favorit: ${songs.size} lagu."
+        }
+    }
+
+    private fun doSearch() {
+        val query = searchInput.text.toString().trim()
+        if (query.isBlank()) {
+            statusText.text = "Ketik dulu judul lagu yang mau dicari."
+            return
+        }
+        loadingBar.visibility = View.VISIBLE
+        statusText.text = "Mencari lagu: $query"
+        lifecycleScope.launch {
+            try {
+                val results = withContext(Dispatchers.IO) { YoutubeRepository.search(query) }
+                lastResults = results
+                mode = Mode.RESULTS
+                QueueManager.setQueue(results)
+                adapter.submit(results)
+                statusText.text =
+                    if (results.isEmpty()) "Tidak ada hasil untuk: $query"
+                    else "Ditemukan ${results.size} lagu. Pilih satu untuk memutar."
+            } catch (e: Exception) {
+                statusText.text = "Pencarian gagal. ${e.message ?: "Periksa koneksi internet lalu coba lagi."}"
+            } finally {
+                loadingBar.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun onSongClicked(index: Int) {
+        if (index !in adapter.currentSongs().indices) return
+        // Ensure the queue matches what is on screen before playing.
+        if (QueueManager.queue !== adapter.currentSongs()) {
+            QueueManager.setQueue(adapter.currentSongs())
+        }
+        coordinator.playIndex(index)
+    }
+
+    private fun showMiniPlayer(song: Song) {
+        miniPlayer.visibility = View.VISIBLE
+        miniTitle.text = "${song.title} — ${song.channel}"
+        miniPlayer.contentDescription =
+            "Mini player. Sedang diputar: ${song.title}, oleh ${song.channel}. Ketuk dua kali untuk membuka layar lagu penuh."
+        if (song.thumbnailUrl.isNotBlank()) miniThumb.load(song.thumbnailUrl)
+        refreshPlayPauseIcon()
+    }
+
+    private fun refreshPlayPauseIcon() {
+        val playing = coordinator.controller?.isPlaying == true
+        miniPlayPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        miniPlayPause.contentDescription = if (playing) getString(R.string.pause) else getString(R.string.play)
+    }
+
+    override fun onDestroy() {
+        connection?.release()
+        connection = null
+        super.onDestroy()
+    }
+}
