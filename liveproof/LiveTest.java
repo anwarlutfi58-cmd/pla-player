@@ -108,7 +108,12 @@ public class LiveTest {
                             count++;
                             long br = f.optLong("bitrate", 0);
                             System.out.println("AUDIO_OPTION=" + f.optString("container") + " bitrate=" + br + " codec=" + f.optString("encoding"));
-                            if (br > bestBitrate) { bestBitrate = br; audioUrl = f.optString("url"); }
+                            if (br > bestBitrate) {
+                                bestBitrate = br;
+                                java.net.URL gu = new java.net.URL(f.optString("url"));
+                                // googlevideo URLs are bound to the instance IP: fetch via the instance proxy host.
+                                audioUrl = "https://" + new java.net.URL(base).getHost() + gu.getPath() + "?" + gu.getQuery();
+                            }
                         }
                         System.out.println("AUDIO_STREAMS=" + count);
                         if (audioUrl != null) break;

@@ -106,7 +106,14 @@ object InvidiousFallback {
                         bestUrl = u
                     }
                 }
-                if (bestUrl != null) return bestUrl
+                if (bestUrl != null) {
+                    // URL googlevideo terikat ke IP instance yang membuatnya;
+                    // bawa lewat proxy instance itu sendiri (host ditukar,
+                    // path+query sama) agar bisa diputar dari IP mana pun.
+                    // Terverifikasi live: HTTP 206, content-type audio/webm.
+                    val u = java.net.URL(bestUrl)
+                    return java.net.URL("https", java.net.URL(base).host, u.path + "?" + u.query).toString()
+                }
             } catch (e: Exception) {
                 lastError = e
             }
