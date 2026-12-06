@@ -32,6 +32,15 @@ jobs:
       # cannot prove this (no real service), which is exactly how the
       # "Pemutar belum siap" bug slipped through before — so this step
       # gates the APK: if it fails, no artifact is produced.
+      # GitHub-hosted runners need KVM explicitly enabled, otherwise the
+      # emulator launches with -accel off, never appears in adb, and the
+      # boot wait times out (proven by run 47696701719's log).
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
       - name: Instrumentation test on emulator (MediaController -> PlaybackService -> audio plays)
         uses: reactivecircus/android-emulator-runner@v2
         with:
