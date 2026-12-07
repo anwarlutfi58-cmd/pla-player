@@ -4,6 +4,37 @@ Tanggal: Minggu, 2026-12-06 (WIB)
 Repo: https://github.com/anwarlutfi58-cmd/pla-player
 Package: `com.pla.player` — Nama aplikasi: **PLA Player**
 
+## KUNCI TANDA TANGAN TETAP (SAMA DENGAN PLA GAME) — Senin, 2026-12-07 (WIB)
+
+Perintah Lutfi: "gunakan kunci yang sama seperti game biar nanti
+kalau update gampang enak tidak perlu lepas pasang". Selesai:
+PLA Player sekarang dibangun sebagai **release** dan ditandatangani
+dengan **kunci tetap yang sama persis dengan PLA Game** — pola yang
+sama seperti repo pla-game: secret repo `PLA_KEYSTORE_BASE64`,
+`PLA_KEYSTORE_PASSWORD`, `PLA_KEY_ALIAS`, `PLA_KEY_PASSWORD` (nilai
+secret tidak ditulis di repo/laporan ini, hanya namanya), workflow
+mendecode keystore dan menjalankan `assembleRelease` dengan
+`signingConfigs "plaRelease"` yang membaca env `PLA_KEYSTORE_*`.
+Fitur aplikasi TIDAK diubah sama sekali di putaran ini.
+
+| Cek | Hasil |
+|---|---|
+| GitHub Actions **Build APK** run **47721682522** (commit `b044048`) | ✅ SUCCESS — semua step hijau, termasuk tes unit + tes emulator MediaController (`connectedDebugAndroidTest` tetap debug, artifact final = release) |
+| Artifact **PLA-Player** | ✅ Satu-satunya artifact, **8.497.271 byte** (zip; di dalamnya `app-release.apk` **9.655.329 byte**), tidak kosong, belum kedaluwarsa |
+| Workflow di repo | ✅ Tetap SATU: `build.yml` ("Build APK") |
+| Sertifikat APK release PLA Player (SHA-256) | `3C:F4:FF:F1:73:AF:5E:17:D9:F3:18:F3:B8:71:E0:56:22:7B:A1:CA:BA:54:3F:EF:25:E7:A3:51:E1:13:C2:8F` (CN=Anwar, O=Anwar editor, C=ID) |
+| Sertifikat APK release PLA Game terbaru (run 47719059618) | **SAMA PERSIS** — sidik jari SHA-256 identik dengan di atas, diverifikasi dari blok tanda tangan v2 kedua APK |
+
+**Catatan transisi (jujur):** APK PLA Player yang sekarang terpasang
+di HP Lutfi bertanda tangan kunci debug sementara, jadi pemasangan
+versi berkunci tetap ini perlu SATU KALI lepas-pasang terakhir
+(Android menolak update beda tanda tangan — ini aturan Android,
+bukan pilihan kita). Setelah itu, semua update PLA Player
+berikutnya — dan selaras dengan PLA Game — bisa langsung ditimpa
+tanpa lepas-pasang selamanya, selama kunci ini dipakai terus.
+
+---
+
 ## PERBAIKAN PUTAR ("Pemutar belum siap") + MODE LANJUT + MENU TITIK-TIGA + PENCARIAN CERDAS CHANNEL + RIWAYAT PENCARIAN — Senin, 2026-12-07 (WIB)
 
 Laporan NYATA dari HP Lutfi (2026-12-07 03:12 WIB): pencarian sudah
