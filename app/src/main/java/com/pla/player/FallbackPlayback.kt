@@ -25,7 +25,7 @@ object FallbackPlayback {
         // sengaja TIDAK dipakai di sini (satu pemilik cache saja:
         // PlaybackService) agar tidak bentrok kunci berkas cache.
         val created = ExoPlayer.Builder(context.applicationContext)
-            .setLoadControl(PlayerFactory.loadControl())
+            .setLoadControl(PlayerFactory.loadControl(context))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)

@@ -1,6 +1,8 @@
 package com.pla.player
 
+import android.app.ActivityManager
 import android.content.Context
+import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultDataSource
@@ -14,24 +16,47 @@ import java.io.File
 /**
  * Pembangun komponen pemutar untuk TAHAN SINYAL JELEK:
  *  - LoadControl berbuffer panjang (lihat [PlaybackTuning]) dipakai
- *    oleh PlaybackService DAN FallbackPlayback.
- *  - Cache aliran (SimpleCache, LRU, 150 MB) hanya dibuka oleh
+ *    oleh PlaybackService DAN FallbackPlayback, dengan profil
+ *    adaptif per RAM perangkat ([DeviceTuning], perbaikan A10s).
+ *  - Cache aliran (SimpleCache, LRU) hanya dibuka oleh
  *    PlaybackService — satu-satunya pemilik instance cache, agar dua
  *    player tidak pernah membuka berkas cache yang sama bersamaan
  *    (SimpleCache mengunci direktorinya). FallbackPlayback sengaja
  *    TIDAK memakai cache; ia jalur darurat yang jarang dipakai.
+ *  - Bila cache gagal dibuka (direktori terkunci/rusak/penyimpanan
+ *    penuh di HP kecil), pemutar tetap jalan TANPA cache — cache
+ *    adalah penolong, bukan syarat lagu berbunyi.
  */
 @UnstableApi
 object PlayerFactory {
 
-    fun loadControl(): DefaultLoadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(
-            PlaybackTuning.MIN_BUFFER_MS,
-            PlaybackTuning.MAX_BUFFER_MS,
-            PlaybackTuning.BUFFER_FOR_PLAYBACK_MS,
-            PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
-        )
-        .build()
+    /** Profil buffer/cache perangkat ini (normal vs RAM kecil). */
+    fun profile(context: Context): PlaybackProfile {
+        val am = context.applicationContext
+            .getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return DeviceTuning.NORMAL
+        val info = ActivityManager.MemoryInfo()
+        val totalMem = try {
+            am.getMemoryInfo(info)
+            info.totalMem
+        } catch (_: Exception) {
+            0L
+        }
+        return DeviceTuning.profile(totalMem, am.isLowRamDevice)
+    }
+
+    fun loadControl(context: Context): DefaultLoadControl {
+        val p = profile(context)
+        return DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                p.minBufferMs,
+                p.maxBufferMs,
+                p.bufferForPlaybackMs,
+                p.bufferForPlaybackAfterRebufferMs
+            )
+            .setTargetBufferBytes(p.targetBufferBytes)
+            .build()
+    }
 
     @Volatile
     private var cache: SimpleCache? = null
@@ -44,7 +69,7 @@ object PlayerFactory {
             val dir = File(context.applicationContext.cacheDir, PlaybackTuning.CACHE_DIR_NAME)
             val created = SimpleCache(
                 dir,
-                LeastRecentlyUsedCacheEvictor(PlaybackTuning.CACHE_MAX_BYTES),
+                LeastRecentlyUsedCacheEvictor(profile(context).cacheMaxBytes),
                 StandaloneDatabaseProvider(context.applicationContext)
             )
             cache = created
@@ -52,13 +77,25 @@ object PlayerFactory {
         }
     }
 
-    /** MediaSource factory whose HTTP reads go through the stream cache. */
-    fun cachingMediaSourceFactory(context: Context): DefaultMediaSourceFactory {
+    /**
+     * MediaSource factory whose HTTP reads go through the stream
+     * cache. Kegagalan membuka cache TIDAK menggagalkan pemutar:
+     * jatuh ke factory polos tanpa cache (dicatat di log).
+     */
+    fun mediaSourceFactory(context: Context): DefaultMediaSourceFactory {
         val appCtx = context.applicationContext
-        val cacheDataSource = CacheDataSource.Factory()
-            .setCache(streamCache(appCtx))
-            .setUpstreamDataSourceFactory(DefaultDataSource.Factory(appCtx))
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        return DefaultMediaSourceFactory(appCtx).setDataSourceFactory(cacheDataSource)
+        return try {
+            val cacheDataSource = CacheDataSource.Factory()
+                .setCache(streamCache(appCtx))
+                .setUpstreamDataSourceFactory(DefaultDataSource.Factory(appCtx))
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            DefaultMediaSourceFactory(appCtx).setDataSourceFactory(cacheDataSource)
+        } catch (t: Throwable) {
+            Log.e(
+                PlayerConnection.TAG,
+                "Cache aliran gagal dibuka, memutar tanpa cache: ${t.message}"
+            )
+            DefaultMediaSourceFactory(appCtx)
+        }
     }
 }

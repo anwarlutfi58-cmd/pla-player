@@ -31,7 +31,11 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 object YoutubeRepository {
     private const val TAG = "PLA-Search"
     @Volatile private var initialized = false
-    private val streamCache = mutableMapOf<String, String>()
+    // ConcurrentHashMap: cache ini dibaca/ditulis dari beberapa thread
+    // IO sekaligus (pra-muat lagu berikut berjalan saat lagu diputar).
+    // HashMap biasa yang diubah bersamaan bisa rusak/berputar tak
+    // berujung di Android lama — tersangka terhenti saat memutar.
+    private val streamCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @Synchronized
     private fun ensureInit() {
@@ -178,7 +182,9 @@ object YoutubeRepository {
                     title = item.name ?: "(tanpa judul)",
                     channel = item.uploaderName ?: "",
                     durationSeconds = item.duration,
-                    thumbnailUrl = item.thumbnails.maxByOrNull { it.height }?.url ?: "",
+                    thumbnailUrl = item.thumbnails.getOrNull(
+                        ThumbnailPolicy.pickIndex(item.thumbnails.map { it.height }, targetWidth = 180)
+                    )?.url ?: "",
                     pageUrl = item.url
                 )
             }

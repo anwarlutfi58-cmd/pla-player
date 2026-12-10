@@ -76,7 +76,7 @@ class SongAdapter(
     private fun bindChannel(holder: ChannelHolder, channel: ChannelResult) {
         holder.name.text = channel.name
         if (channel.thumbnailUrl.isNotBlank()) {
-            holder.thumb.load(channel.thumbnailUrl) { crossfade(true) }
+            holder.thumb.load(channel.thumbnailUrl) { crossfade(false) }
         } else {
             holder.thumb.setImageDrawable(null)
         }
@@ -88,7 +88,7 @@ class SongAdapter(
         holder.title.text = song.title
         holder.meta.text = "${song.channel} • ${Song.formatDuration(song.durationSeconds)}"
         if (song.thumbnailUrl.isNotBlank()) {
-            holder.thumb.load(song.thumbnailUrl) { crossfade(true) }
+            holder.thumb.load(song.thumbnailUrl) { crossfade(false) }
         } else {
             holder.thumb.setImageDrawable(null)
         }

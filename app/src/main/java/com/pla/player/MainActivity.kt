@@ -26,7 +26,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -79,6 +81,20 @@ class MainActivity : PlaBaseActivity() {
     private lateinit var playlistSortButton: Button
 
     private val pendingDownloads = mutableMapOf<Long, String>()
+
+    /**
+     * Pencarian/pembukaan channel yang sedang berjalan. Pencarian
+     * baru MEMBATALKAN yang lama (perbaikan A10s): sebelumnya tiap
+     * pencarian menumpuk coroutine jaringan+parsing JSON besar, dan
+     * hasil pencarian lama yang lambat bisa menimpa yang baru.
+     */
+    private var searchJob: Job? = null
+
+    /** Nomor urut pencarian aktif; yang lama tidak boleh menyentuh UI. */
+    private var searchSeq = 0
+
+    /** Catatan "sebelumnya terhenti" yang sedang ditampilkan, bila ada. */
+    private var crashNote: String? = null
 
     private val downloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -201,6 +217,15 @@ class MainActivity : PlaBaseActivity() {
         applyAccentToButtons()
         handleModeExtra(intent)
         loadHomeFeed()
+        // Bila pembukaan sebelumnya terhenti (crash), tampilkan
+        // catatan jujurnya SEKALI sebagai status — pemilik HP bisa
+        // menyampaikan teks kesalahannya persis untuk perbaikan.
+        CrashRecorder.consume(this)?.let { note ->
+            crashNote =
+                "Aplikasi sebelumnya terhenti. Kesalahan: ${CrashRecorder.summaryOf(note)}. " +
+                    "Bila melapor, sampaikan teks kesalahan ini."
+            statusText.text = crashNote
+        }
 
         miniPlayPause.setOnClickListener { coordinator.togglePlayPause() }
         findViewById<ImageButton>(R.id.miniNext).setOnClickListener { coordinator.playNext() }
@@ -285,7 +310,7 @@ class MainActivity : PlaBaseActivity() {
                         showingChannelWorks = false
                         displayedSongs = emptyList()
                         adapter.submit(emptyList())
-                        statusText.text = if (homeFeedChannels.isEmpty()) {
+                        statusText.text = crashNote ?: if (homeFeedChannels.isEmpty()) {
                             HOME_HINT
                         } else {
                             "Beranda: belum ada lagu baru dari channel yang pernah Anda dengarkan: ${homeFeedChannels.joinToString(", ")}."
@@ -354,8 +379,10 @@ class MainActivity : PlaBaseActivity() {
         showingChannelWorks = false
         displayedSongs = feed
         adapter.submit(rowsFor(feed, null))
-        statusText.text =
-            "Beranda: lagu-lagu lain dari channel yang pernah Anda dengarkan: ${homeFeedChannels.joinToString(", ")}."
+        // Catatan crash (bila ada) tetap tampil sampai pengguna
+        // sendiri mencari/memutar lagu.
+        statusText.text = crashNote
+            ?: "Beranda: lagu-lagu lain dari channel yang pernah Anda dengarkan: ${homeFeedChannels.joinToString(", ")}."
     }
 
     /**
@@ -394,6 +421,8 @@ class MainActivity : PlaBaseActivity() {
                         homeFeedFetcherOverride?.invoke(name)
                             ?: YoutubeRepository.channelSongsByName(name)
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     emptyList()
                 }
@@ -438,12 +467,15 @@ class MainActivity : PlaBaseActivity() {
     }
 
     private fun runSearch(query: String) {
+        crashNote = null
         hideKeyboard()
         hideSuggestions()
         Store.addSearchTerm(this, query)
         loadingBar.visibility = View.VISIBLE
         statusText.text = "Mencari lagu: $query"
-        lifecycleScope.launch {
+        searchJob?.cancel()
+        val mySeq = ++searchSeq
+        searchJob = lifecycleScope.launch {
             try {
                 val (header, results) = withContext(Dispatchers.IO) {
                     YoutubeRepository.searchSmart(query)
@@ -462,12 +494,16 @@ class MainActivity : PlaBaseActivity() {
                     else ->
                         "Ditemukan ${results.size} lagu. Pilih satu untuk memutar."
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: SearchFailedException) {
                 statusText.text = e.message
             } catch (e: Exception) {
                 statusText.text = "Pencarian gagal dari semua sumber. Periksa internet lalu coba lagi. (${e.message ?: "kesalahan tidak diketahui"})"
             } finally {
-                loadingBar.visibility = View.GONE
+                // Hanya pencarian terakhir yang boleh menyembunyikan
+                // indikator; yang sudah dibatalkan/digantikan tidak.
+                if (mySeq == searchSeq) loadingBar.visibility = View.GONE
             }
         }
     }
@@ -505,9 +541,11 @@ class MainActivity : PlaBaseActivity() {
     // ---------------------------------------------------------- channel
 
     private fun openChannel(channel: ChannelResult) {
+        crashNote = null
         statusText.text = "Membuka karya dari channel ${channel.name}..."
         loadingBar.visibility = View.VISIBLE
-        lifecycleScope.launch {
+        searchJob?.cancel()
+        searchJob = lifecycleScope.launch {
             try {
                 val works = withContext(Dispatchers.IO) { YoutubeRepository.channelSongs(channel) }
                 showingChannelWorks = true
@@ -515,6 +553,8 @@ class MainActivity : PlaBaseActivity() {
                 adapter.submit(rowsFor(works, null))
                 statusText.text =
                     "Karya dari channel ${channel.name}: ${works.size} lagu. Tekan tombol Kembali untuk hasil pencarian."
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 statusText.text =
                     "Gagal membuka channel ${channel.name}. ${e.message ?: "Periksa koneksi internet lalu coba lagi."}"
@@ -527,6 +567,7 @@ class MainActivity : PlaBaseActivity() {
     // ------------------------------------------------------- row actions
 
     private fun onSongClicked(song: Song) {
+        crashNote = null
         val index = displayedSongs.indexOfFirst { it.id == song.id }
         if (index < 0) return
         // Ensure the queue matches what is on screen before playing.

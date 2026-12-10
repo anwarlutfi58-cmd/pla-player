@@ -27,8 +27,8 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         try {
             val player = ExoPlayer.Builder(this)
-                .setLoadControl(PlayerFactory.loadControl())
-                .setMediaSourceFactory(PlayerFactory.cachingMediaSourceFactory(this))
+                .setLoadControl(PlayerFactory.loadControl(this))
+                .setMediaSourceFactory(PlayerFactory.mediaSourceFactory(this))
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -58,8 +58,12 @@ class PlaybackService : MediaSessionService() {
                 })
                 .build()
             Log.i(PlayerConnection.TAG, "PlaybackService siap (player + session dibuat).")
-        } catch (e: Exception) {
-            Log.e(PlayerConnection.TAG, "GAGAL membuat player/session di PlaybackService", e)
+        } catch (t: Throwable) {
+            // Throwable, bukan hanya Exception: di HP RAM kecil
+            // OutOfMemoryError saat membuat player tidak boleh jadi
+            // crash berulang — service berhenti bersih dan jalur
+            // pemutar lokal mengambil alih dengan pesan jujur.
+            Log.e(PlayerConnection.TAG, "GAGAL membuat player/session di PlaybackService", t)
             mediaSession = null
             stopSelf()
         }

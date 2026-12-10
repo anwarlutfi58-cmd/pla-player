@@ -7,6 +7,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -140,6 +141,8 @@ class PlayerCoordinator(
                 resumePosition(song)?.let { ctrl.seekTo(it) }
                 ctrl.play()
                 onPlayed(song)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onStatus("Gagal memutar lagu. ${e.message ?: "Periksa koneksi internet."}")
             }
@@ -158,6 +161,8 @@ class PlayerCoordinator(
                 resumePosition(song)?.let { player.seekTo(it) }
                 player.play()
                 onPlayed(song)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onStatus("Gagal memutar lagu. ${e.message ?: "Periksa koneksi internet."}")
             }
@@ -308,6 +313,8 @@ class PlayerCoordinator(
                     val idx = NextPlanner.sequentialNext(QueueManager.queue.size, QueueManager.currentIndex)
                     if (idx != -1) playIndex(idx) else fetchRelated(cur)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onStatus("Gagal mencari lagu dari channel ${cur.channel}. ${e.message ?: ""}")
             } finally {
@@ -330,6 +337,8 @@ class PlayerCoordinator(
                 } else {
                     onStatus("Tidak ada lagu terkait lagi.")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onStatus("Gagal mencari lagu terkait. ${e.message ?: "Periksa koneksi internet."}")
             } finally {

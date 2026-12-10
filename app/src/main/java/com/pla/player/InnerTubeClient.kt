@@ -38,6 +38,21 @@ object InnerTubeClient {
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
+
+    /**
+     * URL thumbnail terkecil yang masih cukup tajam (lihat
+     * [ThumbnailPolicy]) — bukan lagi yang terbesar untuk gambar
+     * daftar 72x54dp di HP RAM kecil.
+     */
+    private fun pickThumbUrl(thumbs: JSONArray?): String {
+        if (thumbs == null || thumbs.length() == 0) return ""
+        val widths = (0 until thumbs.length()).map {
+            thumbs.optJSONObject(it)?.optInt("width", 0) ?: 0
+        }
+        val idx = ThumbnailPolicy.pickIndex(widths)
+        return if (idx >= 0) thumbs.optJSONObject(idx)?.optString("url") ?: "" else ""
+    }
+
     // ---------------------------------------------------------------- search
 
     /** YouTube Music search (WEB_REMIX client), songs filter. */
@@ -106,7 +121,7 @@ object InnerTubeClient {
             val thumbs = r.optJSONObject("thumbnail")?.optJSONObject("musicThumbnailRenderer")
                 ?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
             if (thumbs != null && thumbs.length() > 0) {
-                thumb = thumbs.getJSONObject(thumbs.length() - 1).optString("url")
+                thumb = pickThumbUrl(thumbs)
             }
             Song(videoId, title, channel, duration, thumb, "https://www.youtube.com/watch?v=$videoId")
         } catch (e: Exception) {
@@ -138,7 +153,7 @@ object InnerTubeClient {
             var thumb = ""
             val thumbs = vr.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
             if (thumbs != null && thumbs.length() > 0) {
-                thumb = thumbs.getJSONObject(thumbs.length() - 1).optString("url")
+                thumb = pickThumbUrl(thumbs)
             }
             Song(id, title, channel, duration, thumb, "https://www.youtube.com/watch?v=$id")
         } catch (e: Exception) {
@@ -183,7 +198,7 @@ object InnerTubeClient {
             var thumb = ""
             val thumbs = r.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
             if (thumbs != null && thumbs.length() > 0) {
-                thumb = thumbs.getJSONObject(thumbs.length() - 1).optString("url")
+                thumb = pickThumbUrl(thumbs)
                 if (thumb.startsWith("//")) thumb = "https:$thumb"
             }
             ChannelResult(id, name, thumb)
@@ -230,7 +245,7 @@ object InnerTubeClient {
             val image = r.optJSONObject("contentImage")?.optJSONObject("thumbnailViewModel")
                 ?.optJSONObject("image")?.optJSONArray("sources")
             if (image != null && image.length() > 0) {
-                thumb = image.getJSONObject(image.length() - 1).optString("url")
+                thumb = pickThumbUrl(image)
             }
             // Channel name (when present) sits in the metadata rows.
             val rows = meta.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")
@@ -284,7 +299,7 @@ object InnerTubeClient {
             var thumb = ""
             val thumbs = r.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
             if (thumbs != null && thumbs.length() > 0) {
-                thumb = thumbs.getJSONObject(thumbs.length() - 1).optString("url")
+                thumb = pickThumbUrl(thumbs)
             }
             Song(id, title, channel, duration, thumb, "https://www.youtube.com/watch?v=$id")
         } catch (e: Exception) {
@@ -317,7 +332,7 @@ object InnerTubeClient {
             var thumb = ""
             val thumbs = r.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
             if (thumbs != null && thumbs.length() > 0) {
-                thumb = thumbs.getJSONObject(thumbs.length() - 1).optString("url")
+                thumb = pickThumbUrl(thumbs)
             }
             Song(id, title, channel, duration, thumb, "https://www.youtube.com/watch?v=$id")
         } catch (e: Exception) {

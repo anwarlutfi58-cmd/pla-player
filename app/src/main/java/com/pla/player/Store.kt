@@ -31,18 +31,46 @@ object Store {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /**
+     * Cache hasil parse per kunci (perbaikan A10s 2026-12-11).
+     * Sebelumnya [isFavorite] mem-parse ULANG seluruh JSON Playlist
+     * untuk SETIAP baris daftar yang digambar, dan riwayat pencarian
+     * di-parse ulang pada SETIAP ketikan — semua di thread utama HP
+     * RAM 2 GB berpenyimpanan lambat. Sekarang parse hanya terjadi
+     * bila teks tersimpan benar-benar berubah.
+     */
+    private val listCache = mutableMapOf<String, Pair<String, List<Song>>>()
+    private var searchHistoryCache: Pair<String, List<String>>? = null
+
+    @Synchronized
     private fun readList(ctx: Context, key: String): MutableList<Song> {
         val raw = prefs(ctx).getString(key, "[]") ?: "[]"
-        val arr = JSONArray(raw)
+        listCache[key]?.let { (cachedRaw, songs) ->
+            if (cachedRaw == raw) return songs.toMutableList()
+        }
+        // JSON rusak (mis. penyimpanan lambat terputus daya) TIDAK
+        // boleh meng-crashing aplikasi: daftar dianggap kosong.
+        // Sebelumnya JSONArray(raw) di sini tanpa penjagaan.
         val out = mutableListOf<Song>()
-        for (i in 0 until arr.length()) out.add(Song.fromJson(arr.getJSONObject(i)))
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { out.add(Song.fromJson(it)) }
+            }
+        } catch (_: Exception) {
+            out.clear()
+        }
+        listCache[key] = raw to out.toList()
         return out
     }
 
+    @Synchronized
     private fun writeList(ctx: Context, key: String, songs: List<Song>) {
         val arr = JSONArray()
         songs.forEach { arr.put(it.toJson()) }
-        prefs(ctx).edit().putString(key, arr.toString()).apply()
+        val raw = arr.toString()
+        prefs(ctx).edit().putString(key, raw).apply()
+        listCache[key] = raw to songs.toList()
     }
 
     fun history(ctx: Context): List<Song> = readList(ctx, KEY_HISTORY)
@@ -178,18 +206,32 @@ object Store {
 
     // ------------------------------------------------- search history
 
+    @Synchronized
     fun searchHistory(ctx: Context): List<String> {
         val raw = prefs(ctx).getString(KEY_SEARCH_HISTORY, "[]") ?: "[]"
-        val arr = JSONArray(raw)
+        searchHistoryCache?.let { (cachedRaw, terms) ->
+            if (cachedRaw == raw) return terms
+        }
+        // Sama seperti readList: JSON rusak = kosong, bukan crash
+        // (jalur ini berjalan pada setiap ketikan di kotak cari).
         val out = mutableListOf<String>()
-        for (i in 0 until arr.length()) out.add(arr.optString(i))
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) out.add(arr.optString(i))
+        } catch (_: Exception) {
+            out.clear()
+        }
+        searchHistoryCache = raw to out.toList()
         return out
     }
 
+    @Synchronized
     private fun writeSearchHistory(ctx: Context, terms: List<String>) {
         val arr = JSONArray()
         terms.forEach { arr.put(it) }
-        prefs(ctx).edit().putString(KEY_SEARCH_HISTORY, arr.toString()).apply()
+        val raw = arr.toString()
+        prefs(ctx).edit().putString(KEY_SEARCH_HISTORY, raw).apply()
+        searchHistoryCache = raw to terms.toList()
     }
 
     fun addSearchTerm(ctx: Context, term: String) {

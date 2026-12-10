@@ -121,7 +121,13 @@ object InvidiousFallback {
                     if (id.isBlank()) continue
                     val thumbs = o.optJSONArray("videoThumbnails")
                     var thumb = ""
-                    if (thumbs != null && thumbs.length() > 0) thumb = thumbs.getJSONObject(0).optString("url")
+                    if (thumbs != null && thumbs.length() > 0) {
+                        val widths = (0 until thumbs.length()).map {
+                            thumbs.optJSONObject(it)?.optInt("width", 0) ?: 0
+                        }
+                        val idx = ThumbnailPolicy.pickIndex(widths)
+                        if (idx >= 0) thumb = thumbs.optJSONObject(idx)?.optString("url") ?: ""
+                    }
                     if (thumb.startsWith("/")) thumb = base + thumb
                     out.add(
                         Song(

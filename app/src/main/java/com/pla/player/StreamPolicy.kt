@@ -74,3 +74,59 @@ object PlaybackTuning {
     const val CACHE_MAX_BYTES = 150L * 1024 * 1024
     const val CACHE_DIR_NAME = "pla_stream_cache"
 }
+
+/** Profil buffer + cache untuk satu kelas perangkat. */
+data class PlaybackProfile(
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val bufferForPlaybackMs: Int,
+    val bufferForPlaybackAfterRebufferMs: Int,
+    val cacheMaxBytes: Long,
+    /** Batas keras byte buffer di memori (jaring pengaman bitrate tinggi). */
+    val targetBufferBytes: Int
+)
+
+/**
+ * Penyetelan adaptif per RAM perangkat (perbaikan A10s 2026-12-11).
+ *
+ * Hitungan jujur dulu: buffer 120 detik pada 128 kbps hanya ±1,9 MB
+ * data audio, jadi durasi buffer sendiri BUKAN beban RAM besar.
+ * Yang diringankan di perangkat kecil adalah gabungan tekanannya:
+ * cadangan buffer yang lebih pendek (tetap 45 detik, jauh di atas
+ * bawaan ExoPlayer 50/50 detik untuk min/max), batas byte buffer
+ * yang eksplisit, dan cache aliran 50 MB (bukan 150 MB) agar tidak
+ * memenuhi penyimpanan internal HP kelas A10s yang lambat dan
+ * sering hampir penuh. HP normal (termasuk HP Lutfi) TIDAK berubah:
+ * profilnya persis konstanta [PlaybackTuning] lama.
+ * Logika murni, dites unit.
+ */
+object DeviceTuning {
+
+    /** Di bawah ini perangkat dianggap kelas kecil (A10s: RAM 2 GB). */
+    const val LOW_RAM_TOTAL_BYTES = 2_600_000_000L
+
+    val NORMAL = PlaybackProfile(
+        minBufferMs = PlaybackTuning.MIN_BUFFER_MS,
+        maxBufferMs = PlaybackTuning.MAX_BUFFER_MS,
+        bufferForPlaybackMs = PlaybackTuning.BUFFER_FOR_PLAYBACK_MS,
+        bufferForPlaybackAfterRebufferMs = PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+        cacheMaxBytes = PlaybackTuning.CACHE_MAX_BYTES,
+        targetBufferBytes = 16 * 1024 * 1024
+    )
+
+    val LOW_RAM = PlaybackProfile(
+        minBufferMs = 15_000,
+        maxBufferMs = 45_000,
+        bufferForPlaybackMs = PlaybackTuning.BUFFER_FOR_PLAYBACK_MS,
+        bufferForPlaybackAfterRebufferMs = 3_500,
+        cacheMaxBytes = 50L * 1024 * 1024,
+        targetBufferBytes = 4 * 1024 * 1024
+    )
+
+    /**
+     * Profil untuk perangkat dengan total RAM [totalMemBytes]
+     * (0 = tidak diketahui -> normal) dan tanda low-RAM sistem.
+     */
+    fun profile(totalMemBytes: Long, isLowRamDevice: Boolean): PlaybackProfile =
+        if (isLowRamDevice || totalMemBytes in 1..LOW_RAM_TOTAL_BYTES) LOW_RAM else NORMAL
+}
