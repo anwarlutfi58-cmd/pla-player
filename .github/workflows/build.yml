@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,11 +29,16 @@ jobs:
       - name: Decode release keystore
         env:
           PLA_KEYSTORE_BASE64: ${{ secrets.PLA_KEYSTORE_BASE64 }}
+          PLA_KEYSTORE_PASSWORD: ${{ secrets.PLA_KEYSTORE_PASSWORD }}
+          PLA_KEY_ALIAS: ${{ secrets.PLA_KEY_ALIAS }}
+          PLA_KEY_PASSWORD: ${{ secrets.PLA_KEY_PASSWORD }}
         run: |
-          if [ -z "$PLA_KEYSTORE_BASE64" ]; then
-            echo "PLA_KEYSTORE_BASE64 secret belum terpasang" >&2
-            exit 1
-          fi
+          for nama in PLA_KEYSTORE_BASE64 PLA_KEYSTORE_PASSWORD PLA_KEY_ALIAS PLA_KEY_PASSWORD; do
+            if [ -z "${!nama}" ]; then
+              echo "Secret $nama belum terpasang" >&2
+              exit 1
+            fi
+          done
           printf '%s' "$PLA_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/pla-player-release.p12"
 
       - name: Unit tests (including Robolectric accessibility click tests)
@@ -68,7 +76,11 @@ jobs:
           script: gradle connectedDebugAndroidTest --stacktrace --no-daemon
 
       - name: Build signed Release APK
-        run: gradle assembleRelease --stacktrace --no-daemon
+        run: |
+          export PLA_VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))
+          export PLA_VERSION_NAME="1.1.$GITHUB_RUN_NUMBER"
+          echo "Versi PLA Player: $PLA_VERSION_NAME (versionCode $PLA_VERSION_CODE)"
+          gradle assembleRelease --stacktrace --no-daemon
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -82,3 +94,32 @@ jobs:
         with:
           name: PLA-Player
           path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify signing certificate fingerprint
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          SIDIK=$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk \
+            | grep -i "SHA-256 digest" | head -1 | awk '{print $NF}' | tr '[:lower:]' '[:upper:]')
+          WAJIB="3CF4FFF173AF5E17D9F318F3B871E056227BA1CABA543FEF25E7A351E113C28F"
+          echo "Sidik jari APK: $SIDIK"
+          if [ "$SIDIK" != "$WAJIB" ]; then
+            echo "Sidik jari tidak cocok dengan kunci PLA resmi" >&2
+            exit 1
+          fi
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.1.${{ github.run_number }}"
+          cp app/build/outputs/apk/release/app-release.apk "PLA-Player-$TAG.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "PLA-Player-$TAG.apk" --clobber
+          else
+            gh release create "$TAG" "PLA-Player-$TAG.apk" \
+              --title "PLA Player $TAG" \
+              --notes-file CATATAN-RILIS.md
+          fi

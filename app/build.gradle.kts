@@ -3,6 +3,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Nomor versi naik otomatis: workflow GitHub Actions mengisi
+// PLA_VERSION_CODE = 10000 + nomor run dan PLA_VERSION_NAME = 1.1.<nomor run>.
+// Tanpa env (uji lokal) dipakai nilai lama 2 / "1.1".
+val plaVersionCode = System.getenv("PLA_VERSION_CODE")?.toIntOrNull() ?: 2
+val plaVersionName = System.getenv("PLA_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1"
+
 android {
     namespace = "com.pla.player"
     compileSdk = 34
@@ -11,8 +17,8 @@ android {
         applicationId = "com.pla.player"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = plaVersionCode
+        versionName = plaVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
