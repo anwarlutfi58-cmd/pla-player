@@ -4,6 +4,110 @@ Tanggal: Minggu, 2026-12-06 (WIB)
 Repo: https://github.com/anwarlutfi58-cmd/pla-player
 Package: `com.pla.player` — Nama aplikasi: **PLA Player**
 
+## BERANDA CERDAS + PLAYLIST + PENGATURAN + TAHAN SINYAL JELEK — Kamis, 2026-12-10 (WIB)
+
+Empat paket permintaan Lutfi dalam SATU build (commit fitur `53a1b6c`,
+perbaikan AAPT `968716b`):
+
+| Cek | Hasil |
+|---|---|
+| GitHub Actions **Build APK** run **48501023974** | ✅ SUCCESS — semua step hijau: tes unit/Robolectric, tes emulator MediaController, assembleRelease |
+| Artifact **PLA-Player** | ✅ Satu-satunya artifact, **8.525.532 byte** (zip; di dalamnya `app-release.apk` **9.684.281 byte**), tidak kosong, belum kedaluwarsa |
+| Workflow di repo | ✅ Tetap SATU: `build.yml` |
+| Sertifikat APK release (SHA-256) | `3C:F4:FF:F1:73:AF:5E:17:D9:F3:18:F3:B8:71:E0:56:22:7B:A1:CA:BA:54:3F:EF:25:E7:A3:51:E1:13:C2:8F` — **SAMA PERSIS** dengan PLA Game (diverifikasi ulang dari blok tanda tangan v2 APK final unduhan run ini) → Lutfi bisa langsung menimpa, TANPA lepas-pasang |
+| Tes baru | ✅ 31 metode tes baru, semua lulus di CI: PlaylistSorter (5), InterestFeed (5), StreamPolicy (8), StorePlaylist (4), Settings (7), HomeFeedPlaylist (2) — ditambah semua tes lama |
+
+### 1. Beranda Cerdas
+Saat aplikasi dibuka (sebelum pencarian baru), Beranda otomatis
+menampilkan lagu-lagu LAIN dari channel yang pernah didengarkan:
+sumber minat lokal = channel riwayat putar (bobot 3/lagu) + channel
+Playlist (2/lagu) + istilah pencarian yang cocok dengan channel
+dikenal (2/istilah); maks 3 channel; karya diambil lewat jalur
+ambil-karya-channel yang sudah ada (channelSongsByName); lagu yang
+sudah pernah diputar disingkirkan; antar-channel dicampur
+selang-seling; dedup; batas 30 lagu; umpan terakhir disimpan lokal
+(cache 6 jam, ditampilkan seketika, disegarkan di latar; kegagalan
+satu channel tidak mengosongkan yang lain). Status jujur:
+"Beranda: lagu-lagu lain dari channel yang pernah Anda dengarkan:
+[nama]." Belum ada data → petunjuk "Cari dan putar lagu dulu, nanti
+di sini muncul lagu-lagu lain dari channel yang pernah Anda
+dengarkan." Setelah mencari, Beranda = hasil pencarian seperti
+sebelumnya. Bukti: tes InterestFeed (peringkat, eksklusi, dedup,
+selang-seling, batas) + tes Robolectric HomeFeedPlaylist (riwayat
+tersemai channel "Lutfi anwar" → umpan berisi 2 lagu barunya, lagu
+lama yang sudah diputar tidak tampil, status benar) + live proof:
+channel Lutfi Anwar (UCYDvtmy092NLPiPxkNhlNIA) terambil live dengan
+60 karya, contoh teratas "Putri Kamu Mantan Ku Acoustic Dangdut".
+
+### 2. Favorit → Playlist (seperti playlist YouTube)
+Tab bawah "Favorit" berganti nama **Playlist** (data lama otomatis
+jadi isi Playlist — kunci penyimpanan sama, tidak ada lagu hilang).
+Label hati & menu titik-tiga: "Simpan ke Playlist [judul]" /
+"Hapus dari Playlist [judul]". Halaman Playlist punya tombol
+**Putar Semua** (antrean = urutan tampil, mulai lagu pertama) dan
+pemilih **"Urutkan: ..."** (dialog daftar): **Pertama ditambahkan**
+(bawaan, permintaan eksplisit Lutfi), **Terakhir ditambahkan**,
+**Nama (A-Z)** — pilihan tersimpan, urutan tampil & antrean Putar
+Semua mengikutinya. Cap waktu penambahan disimpan per lagu; data
+lama tanpa cap waktu dimigrasikan dengan cap sintetis berurutan
+(paling bawah daftar lama = paling dulu ditambahkan). Bukti:
+PlaylistSorterTest, StorePlaylistTest (migrasi + saklar waktu +
+urutan tersimpan), HomeFeedPlaylistTest (dialog urutan mengubah
+tampil; Putar Semua menyusun antrean sesuai urutan Nama, index 0).
+
+### 3. Pengaturan (item ke-4 di bilah bawah, halaman sendiri)
+- **Mengingat data ketika memutar**: saklar "Ingat riwayat putar",
+  "Ingat riwayat pencarian", "Ingat posisi terakhir lagu" — semua
+  BENAR-BENAR bekerja (gerbang di Store; posisi disimpan saat jeda /
+  pindah lagu, dilanjutkan bila >5 detik saat lagu yang sama diputar
+  lagi, dibersihkan saat lagu selesai penuh). Dites: mematikan saklar
+  menghentikan pencatatan.
+- **Kualitas Streaming (WAJIB dari Lutfi)**: pilihan **Rendah /
+  Menengah (bawaan) / Tinggi** — benar-benar dipakai semua jalur
+  resolusi streaming (NewPipe, Invidious, InnerTube). Pemetaan:
+  Rendah = tertinggi di pita ≤56 kbps (target ±48) atau terendah;
+  Menengah = terdekat ke 112 kbps (rentang 96–128); Tinggi =
+  tertinggi. Satu format → dipakai semua tingkat. Unduhan & cache
+  TIDAK terpengaruh (unduhan tetap kualitas terbaik). Dites:
+  StreamPolicyTest per tingkat + SettingsTest (tersimpan, terbaca,
+  dan diterapkan ke pemilih format).
+- **Folder Unduhan**: Folder Unduhan (publik, bawaan) / Folder Musik
+  (publik) / Folder Aplikasi (external files dir aplikasi, subfolder
+  Music) — AudioDownloader benar-benar memakai pilihan tersimpan
+  (dites per folder).
+- **Warna Keseluruhan**: Merah / Biru / Hijau / Ungu / Oranye —
+  mengubah tint tombol beraksen merah, penanda aktif navigasi, hati
+  terpilih, dan tombol putar Sedang Diputar; tersimpan, diterapkan
+  saat halaman dibuat.
+- **Ukuran Teks Keseluruhan**: Kecil / Sedang / Besar / Sangat Besar
+  sebagai fontScale konfigurasi (attachBaseContext semua layar);
+  dites fontScale terbaca 1.3 / 0.85 dari konteks terbungkus.
+
+### 4. Tahan sinyal jelek
+- **Buffer besar**: DefaultLoadControl min 30 dtk, maks 120 dtk,
+  putar awal 2,5 dtk, setelah rebuffer 5 dtk — di PlaybackService
+  DAN FallbackPlayback (konstanta PlaybackTuning dites unit).
+- **Pra-muat lagu berikutnya**: setelah lagu mulai, URL lagu
+  berikutnya menurut antrean/mode lanjut (Campur berurutan /
+  Channel; Acak tidak bisa dipra-muat pasti) diresolusi lebih dulu.
+- **Cache putar**: SimpleCache 150 MB LRU di cache aplikasi, hanya
+  dimiliki player PlaybackService (satu pemilik agar tidak bentrok
+  kunci berkas; FallbackPlayback sengaja tanpa cache), kesalahan
+  cache diabaikan agar tidak menghentikan putar.
+- **Pesan jujur**: buffering >15 detik → status "Menunggu
+  jaringan... sinyal lemah, lagu akan lanjut begitu jaringan
+  kembali."
+- **Yang TIDAK bisa dijanjikan**: buffering nol mutlak tidak
+  mungkin — streaming tetap butuh internet; paket ini membuat putar
+  jauh lebih tahan sinyal jelek, bukan menghilangkan kebutuhan
+  jaringan.
+
+Yang hanya bisa dibuktikan di HP: pasang APK run 48501023974
+(langsung timpa) → Beranda menampilkan lagu lain dari channel yang
+pernah diputar → Playlist: Putar Semua + ganti urutan → Pengaturan:
+coba saklar, kualitas, folder, warna, ukuran teks → putar lagu,
+jeda di tengah, putar lagi (posisi dilanjutkan bila saklar hidup).
+
 ## KUNCI TANDA TANGAN TETAP (SAMA DENGAN PLA GAME) — Senin, 2026-12-07 (WIB)
 
 Perintah Lutfi: "gunakan kunci yang sama seperti game biar nanti
