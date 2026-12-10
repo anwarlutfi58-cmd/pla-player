@@ -26,6 +26,7 @@ import kotlinx.coroutines.withContext
  * ([pendingSong]) and executed automatically as soon as the connection
  * arrives; the activity is asked to reconnect via [onNeedReconnect].
  */
+@androidx.media3.common.util.UnstableApi
 class PlayerCoordinator(
     private val appContext: Context,
     private val scope: CoroutineScope,
@@ -48,6 +49,21 @@ class PlayerCoordinator(
     private var serviceError: String? = null
 
     private var fallbackListenerAttached = false
+
+    /** Song most recently started (for saving its last position). */
+    private var lastPlayedSong: Song? = null
+
+    init {
+        // Kualitas Streaming pilihan pengguna ditanam ke pemilih format.
+        YoutubeRepository.streamingQuality = Store.streamingQuality(appContext)
+    }
+
+    /** Simpan posisi lagu yang sedang berjalan sebelum pindah lagu / jeda. */
+    private fun saveCurrentPosition() {
+        val song = lastPlayedSong ?: return
+        val pos = activePlayer()?.currentPosition ?: return
+        if (pos > 0) Store.saveLastPosition(appContext, song.id, pos)
+    }
 
     fun attach(controller: MediaController) {
         this.controller = controller
@@ -86,6 +102,7 @@ class PlayerCoordinator(
     }
 
     private fun playSong(song: Song) {
+        if (lastPlayedSong != null && lastPlayedSong!!.id != song.id) saveCurrentPosition()
         when {
             controller != null -> playViaController(song)
             serviceFailed -> playViaFallback(song)
@@ -120,6 +137,7 @@ class PlayerCoordinator(
                 val url = withContext(Dispatchers.IO) { YoutubeRepository.resolveAudioUrl(song) }
                 ctrl.setMediaItem(mediaItemFor(song, url))
                 ctrl.prepare()
+                resumePosition(song)?.let { ctrl.seekTo(it) }
                 ctrl.play()
                 onPlayed(song)
             } catch (e: Exception) {
@@ -137,6 +155,7 @@ class PlayerCoordinator(
                 attachFallbackListener(player)
                 player.setMediaItem(mediaItemFor(song, url))
                 player.prepare()
+                resumePosition(song)?.let { player.seekTo(it) }
                 player.play()
                 onPlayed(song)
             } catch (e: Exception) {
@@ -145,9 +164,37 @@ class PlayerCoordinator(
         }
     }
 
+    /** Posisi lanjut bila saklar "Ingat posisi terakhir lagu" hidup & posisi tersimpan cukup berarti. */
+    private fun resumePosition(song: Song): Long? {
+        val pos = Store.lastPosition(appContext, song.id)
+        return if (pos > 5_000L) pos else null
+    }
+
+    /**
+     * Pra-muat lagu berikutnya (resolusi URL masuk cache resolusi)
+     * menurut antrean / mode lanjut aktif, supaya perpindahan lagu
+     * tidak menunggu dari nol — bagian dari paket tahan sinyal jelek.
+     */
+    private fun prefetchNext() {
+        val queue = QueueManager.queue
+        val curIdx = QueueManager.currentIndex
+        if (queue.isEmpty() || curIdx < 0) return
+        val nextIdx = when (Store.nextMode(appContext)) {
+            NextMode.CHANNEL -> NextPlanner.channelNext(queue, curIdx, playedIds)
+            NextMode.SHUFFLE -> -1 // acak tidak bisa dipra-muat dengan pasti
+            NextMode.MIX -> NextPlanner.sequentialNext(queue.size, curIdx)
+        }
+        val next = queue.getOrNull(nextIdx) ?: return
+        scope.launch {
+            withContext(Dispatchers.IO) { YoutubeRepository.prefetch(next) }
+        }
+    }
+
     private fun onPlayed(song: Song) {
+        lastPlayedSong = song
         playedIds.add(song.id)
         Store.addToHistory(appContext, song)
+        prefetchNext()
         retriedSongId = null
         onSongStarted(song)
         onStatus("Memutar: ${song.title}, oleh ${song.channel}")
@@ -158,7 +205,10 @@ class PlayerCoordinator(
         fallbackListenerAttached = true
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) playNext()
+                if (playbackState == Player.STATE_ENDED) {
+                    QueueManager.current?.let { Store.clearLastPosition(appContext, it.id) }
+                    playNext()
+                }
                 this@PlayerCoordinator.onPlaybackStateChanged()
             }
 
@@ -192,7 +242,10 @@ class PlayerCoordinator(
             QueueManager.current?.let { playSong(it) }
             return
         }
-        if (player.isPlaying) player.pause() else player.play()
+        if (player.isPlaying) {
+            saveCurrentPosition()
+            player.pause()
+        } else player.play()
         onPlaybackStateChanged()
     }
 
@@ -298,9 +351,35 @@ class PlayerCoordinator(
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_ENDED) {
+            // Lagu selesai penuh: posisi tersimpan dibersihkan agar
+            // putar berikutnya mulai dari awal.
+            QueueManager.current?.let { Store.clearLastPosition(appContext, it.id) }
             playNext()
         }
+        if (playbackState == Player.STATE_BUFFERING) watchForLongBuffering()
         onPlaybackStateChanged()
+    }
+
+    /**
+     * Kejujuran sinyal: bila buffering berlangsung lama (>15 detik),
+     * status menyebut menunggu jaringan — aplikasi TIDAK mengklaim
+     * anti-buffering; streaming memang tetap butuh internet.
+     */
+    private var bufferingWatchSongId: String? = null
+    private fun watchForLongBuffering() {
+        val song = QueueManager.current ?: return
+        if (bufferingWatchSongId == song.id) return
+        bufferingWatchSongId = song.id
+        scope.launch {
+            kotlinx.coroutines.delay(15_000)
+            val player = activePlayer()
+            if (player != null && player.playbackState == Player.STATE_BUFFERING &&
+                QueueManager.current?.id == song.id
+            ) {
+                onStatus("Menunggu jaringan... sinyal lemah, lagu akan lanjut begitu jaringan kembali.")
+            }
+            bufferingWatchSongId = null
+        }
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {

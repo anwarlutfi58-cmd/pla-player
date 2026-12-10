@@ -92,6 +92,41 @@
         android:contentDescription="Sedang memuat"
         android:visibility="gone" />
 
+    <!-- Bilah Playlist: hanya tampil di halaman Playlist.
+         Putar Semua + pemilih urutan (Pertama ditambahkan /
+         Terakhir ditambahkan / Nama). -->
+    <LinearLayout
+        android:id="@+id/playlistBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/playlistPlayAll"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:backgroundTint="#FF0000"
+            android:contentDescription="Putar semua lagu di Playlist"
+            android:minHeight="48dp"
+            android:text="Putar Semua"
+            android:textColor="#FFFFFF" />
+
+        <Button
+            android:id="@+id/playlistSort"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:contentDescription="Pilih urutan Playlist"
+            android:minHeight="48dp"
+            android:text="Urutkan: Pertama ditambahkan" />
+    </LinearLayout>
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/songList"
         android:layout_width="match_parent"
@@ -228,7 +263,7 @@
             android:layout_weight="1"
             android:background="?attr/selectableItemBackground"
             android:clickable="true"
-            android:contentDescription="Lagu favorit"
+            android:contentDescription="Playlist"
             android:focusable="true"
             android:gravity="center"
             android:orientation="vertical"
@@ -248,6 +283,37 @@
                 android:layout_height="wrap_content"
                 android:importantForAccessibility="no"
                 android:text="@string/tab_favorites"
+                android:textColor="#AAAAAA"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/navSettings"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:contentDescription="Pengaturan"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
+
+            <ImageView
+                android:id="@+id/navSettingsIcon"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:importantForAccessibility="no"
+                android:src="@android:drawable/ic_menu_preferences" />
+
+            <TextView
+                android:id="@+id/navSettingsLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:importantForAccessibility="no"
+                android:text="Pengaturan"
                 android:textColor="#AAAAAA"
                 android:textSize="12sp" />
         </LinearLayout>

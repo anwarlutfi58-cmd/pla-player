@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 /**
  * Bottom navigation (pola YouTube, permintaan Lutfi 2026-12-07):
  * the old top tab row (HASIL / RIWAYAT / FAVORIT) moved to a fixed
- * bottom bar — Beranda / Riwayat / Favorit. Clicking each item must
+ * bottom bar — Beranda / Riwayat / Playlist. Clicking each item must
  * swap the list + status label, and the active item must carry the
  * selected state TalkBack announces.
  */
@@ -40,7 +40,7 @@ class BottomNavTest {
         // Clear labels for TalkBack.
         assertEquals("Beranda, hasil pencarian", navHome.contentDescription.toString())
         assertEquals("Riwayat putar", navHistory.contentDescription.toString())
-        assertEquals("Lagu favorit", navFavorites.contentDescription.toString())
+        assertEquals("Playlist", navFavorites.contentDescription.toString())
 
         // Beranda is the default selected page.
         assertTrue(navHome.isSelected)
@@ -59,18 +59,20 @@ class BottomNavTest {
         assertTrue(status.text.toString().contains("Riwayat putar: 1 lagu"))
         assertEquals(1, list.adapter?.itemCount)
 
-        // Favorit: same behaviour.
+        // Playlist: same behaviour.
         assertTrue(navFavorites.performClick())
         assertTrue(navFavorites.isSelected)
         assertFalse(navHistory.isSelected)
-        assertTrue(status.text.toString().contains("Lagu favorit: 1 lagu"))
+        assertTrue(status.text.toString().contains("Playlist: 1 lagu"))
         assertEquals(1, list.adapter?.itemCount)
 
-        // Back to Beranda (empty results -> ready label).
+        // Back to Beranda: no search ran and the smart feed was built
+        // at startup (before seeding), so Beranda shows the smart-home
+        // hint and an empty list.
         assertTrue(navHome.performClick())
         assertTrue(navHome.isSelected)
         assertFalse(navFavorites.isSelected)
-        assertEquals(activity.getString(R.string.status_ready), status.text.toString())
+        assertTrue(status.text.toString().contains("Cari dan putar lagu dulu"))
         assertEquals(0, list.adapter?.itemCount)
 
         controller.pause().stop().destroy()

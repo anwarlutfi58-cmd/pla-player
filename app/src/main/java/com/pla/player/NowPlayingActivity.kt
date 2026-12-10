@@ -13,7 +13,7 @@ import androidx.lifecycle.lifecycleScope
 import coil.load
 
 /** Full Now Playing screen: big artwork, seek bar, prev/play/next, favorite. */
-class NowPlayingActivity : AppCompatActivity() {
+class NowPlayingActivity : PlaBaseActivity() {
 
     private lateinit var titleText: TextView
     private lateinit var channelText: TextView
@@ -49,6 +49,9 @@ class NowPlayingActivity : AppCompatActivity() {
         elapsed = findViewById(R.id.npElapsed)
         duration = findViewById(R.id.npDuration)
         playPause = findViewById(R.id.npPlayPause)
+        // Tombol putar mengikuti warna keseluruhan pilihan pengguna.
+        playPause.backgroundTintList =
+            android.content.res.ColorStateList.valueOf(Store.accentColor(this).colorInt)
         favoriteBtn = findViewById(R.id.npFavorite)
         modeBtn = findViewById(R.id.npMode)
         statusText = findViewById(R.id.npStatus)
@@ -84,7 +87,7 @@ class NowPlayingActivity : AppCompatActivity() {
         favoriteBtn.setOnClickListener {
             val song = QueueManager.current ?: return@setOnClickListener
             val nowFavorite = Store.toggleFavorite(this, song)
-            statusText.text = if (nowFavorite) "Ditambahkan ke favorit: ${song.title}" else "Dihapus dari favorit: ${song.title}"
+            statusText.text = if (nowFavorite) "Ditambahkan ke Playlist: ${song.title}" else "Dihapus dari Playlist: ${song.title}"
             refreshFavoriteButton()
         }
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {

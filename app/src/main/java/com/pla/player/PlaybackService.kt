@@ -19,6 +19,7 @@ import androidx.media3.session.MediaSessionService
  * silently and leaving every MediaController connection to fail with no
  * diagnosable cause.
  */
+@androidx.media3.common.util.UnstableApi
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
 
@@ -26,6 +27,8 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         try {
             val player = ExoPlayer.Builder(this)
+                .setLoadControl(PlayerFactory.loadControl())
+                .setMediaSourceFactory(PlayerFactory.cachingMediaSourceFactory(this))
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)

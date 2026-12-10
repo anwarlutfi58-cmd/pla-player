@@ -18,7 +18,8 @@ data class DownloadPlan(
     val streamUrl: String,
     val fileName: String,
     val directory: String,
-    val mimeType: String
+    val mimeType: String,
+    val folder: DownloadFolder = DownloadFolder.DOWNLOADS
 )
 
 /**
@@ -56,21 +57,45 @@ object AudioDownloader {
         return "$name.$ext"
     }
 
-    fun plan(song: Song, stream: AudioStreamInfo): DownloadPlan = DownloadPlan(
-        song = song,
-        streamUrl = stream.url,
-        fileName = safeFileName(song.title, stream.extension),
-        directory = Environment.DIRECTORY_DOWNLOADS,
-        mimeType = stream.mimeType
-    )
+    fun plan(song: Song, stream: AudioStreamInfo): DownloadPlan =
+        plan(song, stream, DownloadFolder.DOWNLOADS)
 
-    fun buildRequest(plan: DownloadPlan): DownloadManager.Request =
+    /**
+     * Plan honoring the user's download-folder setting:
+     *  - DOWNLOADS -> folder Unduhan publik (bawaan),
+     *  - MUSIC     -> folder Musik publik,
+     *  - APP       -> folder berkas aplikasi di penyimpanan eksternal
+     *    (Android/data/<paket>/files/Music) — tanpa izin tambahan
+     *    dalam scoped storage; [DownloadPlan.directory] mencatat
+     *    subfolder Musik-nya, tujuannya dibangun di [buildRequest]
+     *    dengan konteks.
+     */
+    fun plan(song: Song, stream: AudioStreamInfo, folder: DownloadFolder): DownloadPlan =
+        DownloadPlan(
+            song = song,
+            streamUrl = stream.url,
+            fileName = safeFileName(song.title, stream.extension),
+            directory = when (folder) {
+                DownloadFolder.DOWNLOADS -> Environment.DIRECTORY_DOWNLOADS
+                DownloadFolder.MUSIC -> Environment.DIRECTORY_MUSIC
+                DownloadFolder.APP -> Environment.DIRECTORY_MUSIC
+            },
+            mimeType = stream.mimeType,
+            folder = folder
+        )
+
+    fun buildRequest(context: Context, plan: DownloadPlan): DownloadManager.Request =
         DownloadManager.Request(Uri.parse(plan.streamUrl)).apply {
             setTitle(plan.fileName)
             setDescription("Audio: ${plan.song.title}")
             setMimeType(plan.mimeType)
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            setDestinationInExternalPublicDir(plan.directory, plan.fileName)
+            when (plan.folder) {
+                DownloadFolder.DOWNLOADS, DownloadFolder.MUSIC ->
+                    setDestinationInExternalPublicDir(plan.directory, plan.fileName)
+                DownloadFolder.APP ->
+                    setDestinationInExternalFilesDir(context, plan.directory, plan.fileName)
+            }
             setAllowedOverMetered(true)
             setAllowedOverRoaming(true)
         }
@@ -78,7 +103,7 @@ object AudioDownloader {
     /** Enqueue with the system DownloadManager; returns the download id. */
     fun enqueue(context: Context, plan: DownloadPlan): Long {
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        return dm.enqueue(buildRequest(plan))
+        return dm.enqueue(buildRequest(context, plan))
     }
 }
 

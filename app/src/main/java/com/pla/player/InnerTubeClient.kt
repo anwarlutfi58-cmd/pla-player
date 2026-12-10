@@ -332,9 +332,12 @@ object InnerTubeClient {
      * Tries the ANDROID client first, then WEB. Throws when YouTube
      * refuses (bot wall / unplayable) so the chain can move on.
      */
-    fun resolveAudioUrl(videoId: String): String {
+    /** Streaming URL: format dipilih menurut Kualitas Streaming pengguna. */
+    fun resolveAudioUrl(videoId: String, quality: StreamingQuality): String {
         val formats = fetchAudioFormats(videoId)
-        return formats.maxByOrNull { it.third }!!.first
+        val picked = AudioQualityPolicy.pick(formats, quality, { it.third }, { true })
+            ?: throw IllegalStateException("Format audio tidak ditemukan.")
+        return picked.first
     }
 
     /** Audio stream info for downloads: prefer m4a (audio/mp4) when present. */

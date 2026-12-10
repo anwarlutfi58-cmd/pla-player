@@ -62,8 +62,28 @@ class ShareDownloadTest {
 
         // The DownloadManager request built from the plan is well-formed.
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val request = AudioDownloader.buildRequest(plan)
+        val request = AudioDownloader.buildRequest(ctx, plan)
         assertTrue(request != null)
         assertTrue(ctx.packageName.isNotBlank())
+    }
+
+    @Test
+    fun planHonorsChosenDownloadFolder() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val stream = AudioStreamInfo("https://example.com/a.m4a", "audio/mp4", "m4a")
+        val s = song("v2", "Judul")
+
+        val music = AudioDownloader.plan(s, stream, DownloadFolder.MUSIC)
+        assertEquals(Environment.DIRECTORY_MUSIC, music.directory)
+        assertEquals(DownloadFolder.MUSIC, music.folder)
+        assertTrue(AudioDownloader.buildRequest(ctx, music) != null)
+
+        val app = AudioDownloader.plan(s, stream, DownloadFolder.APP)
+        assertEquals(DownloadFolder.APP, app.folder)
+        // Folder Aplikasi dibangun dengan konteks (external files dir).
+        assertTrue(AudioDownloader.buildRequest(ctx, app) != null)
+
+        val downloads = AudioDownloader.plan(s, stream, DownloadFolder.DOWNLOADS)
+        assertEquals(Environment.DIRECTORY_DOWNLOADS, downloads.directory)
     }
 }

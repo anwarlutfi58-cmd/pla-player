@@ -30,6 +30,11 @@
             android:exported="false"
             android:label="@string/now_playing_title" />
 
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="Pengaturan" />
+
         <service
             android:name=".PlaybackService"
             android:exported="true"

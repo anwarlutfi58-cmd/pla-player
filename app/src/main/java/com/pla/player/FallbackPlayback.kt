@@ -15,12 +15,17 @@ import androidx.media3.exoplayer.ExoPlayer
  * notification). This singleton lives for the process lifetime so
  * MainActivity and NowPlayingActivity share one instance.
  */
+@androidx.media3.common.util.UnstableApi
 object FallbackPlayback {
     private var player: ExoPlayer? = null
 
     fun get(context: Context): ExoPlayer {
         player?.let { return it }
+        // Buffer panjang yang sama dengan service utama; cache aliran
+        // sengaja TIDAK dipakai di sini (satu pemilik cache saja:
+        // PlaybackService) agar tidak bentrok kunci berkas cache.
         val created = ExoPlayer.Builder(context.applicationContext)
+            .setLoadControl(PlayerFactory.loadControl())
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)

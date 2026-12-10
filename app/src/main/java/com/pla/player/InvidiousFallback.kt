@@ -142,7 +142,33 @@ object InvidiousFallback {
         throw IllegalStateException("Pencarian Invidious gagal: ${lastError?.message}")
     }
 
-    fun resolveAudioUrl(videoId: String): String = resolveAudioStream(videoId).url
+    /** Streaming URL: format dipilih menurut Kualitas Streaming pengguna. */
+    fun resolveAudioUrl(videoId: String, quality: StreamingQuality): String {
+        var lastError: Exception? = null
+        for (base in instances()) {
+            try {
+                val json = getJson("$base/api/v1/videos/$videoId?fields=adaptiveFormats")
+                val formats = json.optJSONArray("adaptiveFormats") ?: continue
+                data class Fmt(val url: String, val mime: String, val bitrate: Long)
+                val all = mutableListOf<Fmt>()
+                for (i in 0 until formats.length()) {
+                    val f = formats.getJSONObject(i)
+                    val type = f.optString("type")
+                    if (!type.startsWith("audio")) continue
+                    val u = f.optString("url")
+                    if (u.isNotBlank()) all.add(Fmt(u, type.substringBefore(";"), f.optLong("bitrate", 0)))
+                }
+                val picked = AudioQualityPolicy.pick(all, quality, { it.bitrate }, { true })
+                if (picked != null) {
+                    val u = java.net.URL(picked.url)
+                    return java.net.URL("https", java.net.URL(base).host, u.path + "?" + u.query).toString()
+                }
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw IllegalStateException("Aliran audio Invidious tidak ditemukan: ${lastError?.message}")
+    }
 
     /** Stream info for downloads: prefer m4a (audio/mp4) when offered. */
     fun resolveAudioStream(videoId: String): AudioStreamInfo {

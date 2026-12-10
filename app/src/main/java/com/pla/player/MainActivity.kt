@@ -33,12 +33,17 @@ import kotlinx.coroutines.withContext
 /**
  * Home screen, YouTube / YT Music pattern: search on top (with
  * search-history suggestions), results list (optional channel header
- * row first, then songs with favorite + ⋮ buttons), mini player bar,
- * bottom navigation Beranda / Riwayat / Favorit.
+ * row first, then songs with Playlist + ⋮ buttons), mini player bar,
+ * bottom navigation Beranda / Riwayat / Playlist.
+ *
+ * Beranda is SMART (like YouTube's home): before any new search, when
+ * the user has listening history, it automatically shows OTHER songs
+ * from the channels they have listened to / saved (see InterestFeed).
+ * After a search, Beranda shows the search results as before.
  */
-class MainActivity : AppCompatActivity() {
+class MainActivity : PlaBaseActivity() {
 
-    private enum class Mode { RESULTS, HISTORY, FAVORITES }
+    private enum class Mode { RESULTS, HISTORY, PLAYLIST }
 
     private lateinit var searchInput: EditText
     private lateinit var statusText: TextView
@@ -62,6 +67,16 @@ class MainActivity : AppCompatActivity() {
     /** Songs currently shown (search results / channel works / page). */
     private var displayedSongs: List<Song> = emptyList()
     private var showingChannelWorks = false
+
+    /** True once a search has run this session (Beranda = results). */
+    private var searchDone = false
+
+    /** Smart home feed songs; null = not loaded yet this session. */
+    private var homeFeedSongs: List<Song>? = null
+    private var homeFeedChannels: List<String> = emptyList()
+
+    private lateinit var playlistBar: View
+    private lateinit var playlistSortButton: Button
 
     private val pendingDownloads = mutableMapOf<Long, String>()
 
@@ -101,6 +116,10 @@ class MainActivity : AppCompatActivity() {
         miniThumb = findViewById(R.id.miniThumb)
         miniPlayPause = findViewById(R.id.miniPlayPause)
         suggestionBox = findViewById(R.id.suggestionBox)
+        playlistBar = findViewById(R.id.playlistBar)
+        playlistSortButton = findViewById(R.id.playlistSort)
+        findViewById<Button>(R.id.playlistPlayAll).setOnClickListener { playAllPlaylist() }
+        playlistSortButton.setOnClickListener { showSortChooser() }
 
         adapter = SongAdapter(
             items = emptyList(),
@@ -174,8 +193,14 @@ class MainActivity : AppCompatActivity() {
         // Bottom navigation (pola YouTube).
         findViewById<View>(R.id.navHome).setOnClickListener { showMode(Mode.RESULTS) }
         findViewById<View>(R.id.navHistory).setOnClickListener { showMode(Mode.HISTORY) }
-        findViewById<View>(R.id.navFavorites).setOnClickListener { showMode(Mode.FAVORITES) }
+        findViewById<View>(R.id.navFavorites).setOnClickListener { showMode(Mode.PLAYLIST) }
+        findViewById<View>(R.id.navSettings).setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
         updateNavSelection()
+        applyAccentToButtons()
+        handleModeExtra(intent)
+        loadHomeFeed()
 
         miniPlayPause.setOnClickListener { coordinator.togglePlayPause() }
         findViewById<ImageButton>(R.id.miniNext).setOnClickListener { coordinator.playNext() }
@@ -211,12 +236,13 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------ pages
 
     private fun updateNavSelection() {
-        val activeColor = android.graphics.Color.WHITE
+        // Penanda aktif mengikuti warna keseluruhan pilihan pengguna.
+        val activeColor = Store.accentColor(this).colorInt
         val inactiveColor = android.graphics.Color.parseColor("#AAAAAA")
         val items = listOf(
             Triple(R.id.navHome, R.id.navHomeIcon to R.id.navHomeLabel, mode == Mode.RESULTS),
             Triple(R.id.navHistory, R.id.navHistoryIcon to R.id.navHistoryLabel, mode == Mode.HISTORY),
-            Triple(R.id.navFavorites, R.id.navFavoritesIcon to R.id.navFavoritesLabel, mode == Mode.FAVORITES)
+            Triple(R.id.navFavorites, R.id.navFavoritesIcon to R.id.navFavoritesLabel, mode == Mode.PLAYLIST)
         )
         for ((itemId, iconLabel, active) in items) {
             val item = findViewById<View>(itemId)
@@ -246,8 +272,27 @@ class MainActivity : AppCompatActivity() {
     private fun showMode(newMode: Mode) {
         mode = newMode
         updateNavSelection()
+        playlistBar.visibility = if (newMode == Mode.PLAYLIST) View.VISIBLE else View.GONE
         when (newMode) {
-            Mode.RESULTS -> showSearchResults()
+            Mode.RESULTS -> {
+                if (searchDone) {
+                    showSearchResults()
+                } else {
+                    val feed = homeFeedSongs
+                    if (!feed.isNullOrEmpty()) {
+                        displayHomeFeed(feed)
+                    } else {
+                        showingChannelWorks = false
+                        displayedSongs = emptyList()
+                        adapter.submit(emptyList())
+                        statusText.text = if (homeFeedChannels.isEmpty()) {
+                            HOME_HINT
+                        } else {
+                            "Beranda: belum ada lagu baru dari channel yang pernah Anda dengarkan: ${homeFeedChannels.joinToString(", ")}."
+                        }
+                    }
+                }
+            }
             Mode.HISTORY -> {
                 showingChannelWorks = false
                 val songs = Store.history(this)
@@ -256,13 +301,119 @@ class MainActivity : AppCompatActivity() {
                 statusText.text =
                     if (songs.isEmpty()) "Riwayat putar masih kosong." else "Riwayat putar: ${songs.size} lagu."
             }
-            Mode.FAVORITES -> {
-                showingChannelWorks = false
-                val songs = Store.favorites(this)
-                displayedSongs = songs
-                adapter.submit(rowsFor(songs, null))
-                statusText.text =
-                    if (songs.isEmpty()) "Belum ada lagu favorit." else "Lagu favorit: ${songs.size} lagu."
+            Mode.PLAYLIST -> showPlaylistPage()
+        }
+    }
+
+    // --------------------------------------------------------- playlist
+
+    private fun showPlaylistPage() {
+        showingChannelWorks = false
+        val order = Store.playlistOrder(this)
+        val songs = Store.playlistSorted(this)
+        displayedSongs = songs
+        adapter.submit(rowsFor(songs, null))
+        playlistSortButton.text = "Urutkan: ${order.label}"
+        playlistSortButton.contentDescription = "Pilih urutan Playlist. Urutan sekarang: ${order.label}"
+        statusText.text = if (songs.isEmpty()) {
+            "Playlist masih kosong. Simpan lagu ke Playlist dengan tombol hati di baris lagu, atau dari menu titik tiga."
+        } else {
+            "Playlist: ${songs.size} lagu. Urutan: ${order.label}. Tekan Putar Semua untuk memutar dari lagu pertama."
+        }
+    }
+
+    private fun showSortChooser() {
+        val orders = PlaylistOrder.values()
+        val current = Store.playlistOrder(this)
+        AlertDialog.Builder(this)
+            .setTitle("Urutkan Playlist")
+            .setSingleChoiceItems(orders.map { it.label }.toTypedArray(), orders.indexOf(current)) { dialog, which ->
+                Store.setPlaylistOrder(this, orders[which])
+                dialog.dismiss()
+                statusText.text = "Urutan Playlist diganti: ${orders[which].label}"
+                showPlaylistPage()
+            }
+            .show()
+    }
+
+    private fun playAllPlaylist() {
+        val songs = Store.playlistSorted(this)
+        if (songs.isEmpty()) {
+            statusText.text = "Playlist masih kosong, belum ada yang bisa diputar."
+            return
+        }
+        displayedSongs = songs
+        QueueManager.setQueue(songs)
+        statusText.text = "Memutar semua Playlist dari lagu pertama: ${songs.first().title}"
+        coordinator.playIndex(0)
+    }
+
+    // -------------------------------------------------------- home feed
+
+    private fun displayHomeFeed(feed: List<Song>) {
+        showingChannelWorks = false
+        displayedSongs = feed
+        adapter.submit(rowsFor(feed, null))
+        statusText.text =
+            "Beranda: lagu-lagu lain dari channel yang pernah Anda dengarkan: ${homeFeedChannels.joinToString(", ")}."
+    }
+
+    /**
+     * Build the smart home feed: interest channels from local history /
+     * Playlist / search terms, then OTHER songs from those channels
+     * (already-played songs excluded). Cached feed is shown instantly;
+     * a stale or missing cache is refreshed in the background, and one
+     * channel failing never empties the others.
+     */
+    private fun loadHomeFeed() {
+        val channels = InterestFeed.rankChannels(
+            Store.history(this),
+            Store.favorites(this),
+            Store.searchHistory(this)
+        )
+        homeFeedChannels = channels
+        if (channels.isEmpty()) {
+            homeFeedSongs = emptyList()
+            if (mode == Mode.RESULTS && !searchDone) statusText.text = HOME_HINT
+            return
+        }
+        val playedIds = Store.history(this).map { it.id }.toHashSet()
+        val cached = Store.homeFeed(this).filter { it.id !in playedIds }
+        val cacheFresh = System.currentTimeMillis() - Store.homeFeedSavedAt(this) < HOME_FEED_TTL_MS
+        if (cached.isNotEmpty()) {
+            homeFeedSongs = cached
+            if (mode == Mode.RESULTS && !searchDone) displayHomeFeed(cached)
+            if (cacheFresh) return
+        } else {
+            loadingBar.visibility = View.VISIBLE
+        }
+        lifecycleScope.launch {
+            val perChannel = channels.map { name ->
+                try {
+                    withContext(Dispatchers.IO) {
+                        homeFeedFetcherOverride?.invoke(name)
+                            ?: YoutubeRepository.channelSongsByName(name)
+                    }
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+            val feed = InterestFeed.buildFeed(perChannel, playedIds)
+            if (feed.isNotEmpty()) {
+                Store.saveHomeFeed(this@MainActivity, feed)
+                homeFeedSongs = feed
+            } else if (homeFeedSongs == null) {
+                homeFeedSongs = emptyList()
+            }
+            loadingBar.visibility = View.GONE
+            if (mode == Mode.RESULTS && !searchDone) {
+                val current = homeFeedSongs
+                if (!current.isNullOrEmpty()) {
+                    displayHomeFeed(current)
+                } else if (cached.isEmpty()) {
+                    statusText.text =
+                        "Beranda: belum ada lagu baru dari channel yang pernah Anda dengarkan: ${channels.joinToString(", ")}."
+                }
             }
         }
     }
@@ -299,6 +450,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 lastResults = results
                 channelHeader = header
+                searchDone = true
                 mode = Mode.RESULTS
                 updateNavSelection()
                 showSearchResults()
@@ -387,13 +539,13 @@ class MainActivity : AppCompatActivity() {
     private fun onFavoriteClicked(song: Song) {
         val nowFavorite = Store.toggleFavorite(this, song)
         statusText.text =
-            if (nowFavorite) "Ditambahkan ke favorit: ${song.title}"
-            else "Dihapus dari favorit: ${song.title}"
-        if (mode == Mode.FAVORITES) showMode(Mode.FAVORITES) else adapter.refreshSong(song)
+            if (nowFavorite) "Ditambahkan ke Playlist: ${song.title}"
+            else "Dihapus dari Playlist: ${song.title}"
+        if (mode == Mode.PLAYLIST) showMode(Mode.PLAYLIST) else adapter.refreshSong(song)
     }
 
     private fun showSongMenu(song: Song) {
-        val favLabel = if (Store.isFavorite(this, song)) "Hapus dari Favorit" else "Tambah ke Favorit"
+        val favLabel = if (Store.isFavorite(this, song)) "Hapus dari Playlist" else "Simpan ke Playlist"
         AlertDialog.Builder(this)
             .setTitle(song.title)
             .setItems(arrayOf("Bagikan", "Unduh Audio", favLabel)) { _, which ->
@@ -417,7 +569,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val stream = withContext(Dispatchers.IO) { YoutubeRepository.resolveAudioStream(song) }
-                val plan = AudioDownloader.plan(song, stream)
+                val plan = AudioDownloader.plan(song, stream, Store.downloadFolder(this@MainActivity))
                 val id = AudioDownloader.enqueue(this@MainActivity, plan)
                 pendingDownloads[id] = song.title
                 statusText.text =
@@ -463,8 +615,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleModeExtra(intent)
+    }
+
+    /** Target page requested from the Settings page's bottom navigation. */
+    private fun handleModeExtra(intent: Intent?) {
+        when (intent?.getStringExtra(EXTRA_MODE)) {
+            "HISTORY" -> showMode(Mode.HISTORY)
+            "PLAYLIST" -> showMode(Mode.PLAYLIST)
+            "RESULTS" -> showMode(Mode.RESULTS)
+        }
+    }
+
     companion object {
+        const val EXTRA_MODE = "target_mode"
         private const val REQUEST_POST_NOTIFICATIONS = 1001
+        private const val HOME_FEED_TTL_MS = 6 * 60 * 60 * 1000L
+        private const val HOME_HINT =
+            "Cari dan putar lagu dulu, nanti di sini muncul lagu-lagu lain dari channel yang pernah Anda dengarkan."
+
+        /**
+         * Test hook: deterministic channel-works fetcher for the smart
+         * home feed (Robolectric cannot do real network). Null in
+         * production — YoutubeRepository.channelSongsByName is used.
+         */
+        var homeFeedFetcherOverride: ((String) -> List<Song>)? = null
     }
 
     override fun onDestroy() {

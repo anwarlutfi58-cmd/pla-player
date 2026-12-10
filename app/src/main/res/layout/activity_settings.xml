@@ -1,0 +1,387 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F0F0F"
+    android:orientation="vertical">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="16dp"
+        android:text="Pengaturan"
+        android:textColor="#FFFFFF"
+        android:textSize="24sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/settingsStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="8dp"
+        android:textColor="#CCCCCC"
+        android:textSize="14sp" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="16dp">
+
+            <TextView
+                style="?android:attr/textAppearanceMedium"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="8dp"
+                android:paddingBottom="4dp"
+                android:text="Mengingat data ketika memutar"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <Switch
+                android:id="@+id/switchHistory"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="Ingat riwayat putar"
+                android:minHeight="56dp"
+                android:text="Ingat riwayat putar"
+                android:textColor="#FFFFFF" />
+
+            <Switch
+                android:id="@+id/switchSearch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="Ingat riwayat pencarian"
+                android:minHeight="56dp"
+                android:text="Ingat riwayat pencarian"
+                android:textColor="#FFFFFF" />
+
+            <Switch
+                android:id="@+id/switchPosition"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="Ingat posisi terakhir lagu"
+                android:minHeight="56dp"
+                android:text="Ingat posisi terakhir lagu"
+                android:textColor="#FFFFFF" />
+
+            <TextView
+                style="?android:attr/textAppearanceMedium"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="16dp"
+                android:paddingBottom="4dp"
+                android:text="Kualitas Streaming"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/qualityGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="Pilihan kualitas streaming"
+                android:orientation="vertical">
+
+                <RadioButton
+                    android:id="@+id/qualityLow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Kualitas streaming Rendah, suara paling hemat data"
+                    android:minHeight="52dp"
+                    android:text="Rendah"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/qualityMid"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Kualitas streaming Menengah"
+                    android:minHeight="52dp"
+                    android:text="Menengah"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/qualityHigh"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Kualitas streaming Tinggi, suara paling jernih"
+                    android:minHeight="52dp"
+                    android:text="Tinggi"
+                    android:textColor="#FFFFFF" />
+            </RadioGroup>
+
+            <TextView
+                style="?android:attr/textAppearanceMedium"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="16dp"
+                android:paddingBottom="4dp"
+                android:text="Folder Unduhan"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/folderGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="Pilihan folder unduhan audio"
+                android:orientation="vertical">
+
+                <RadioButton
+                    android:id="@+id/folderDownloads"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Folder Unduhan"
+                    android:minHeight="52dp"
+                    android:text="Folder Unduhan"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/folderMusic"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Folder Musik"
+                    android:minHeight="52dp"
+                    android:text="Folder Musik"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/folderApp"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Folder Aplikasi"
+                    android:minHeight="52dp"
+                    android:text="Folder Aplikasi"
+                    android:textColor="#FFFFFF" />
+            </RadioGroup>
+
+            <TextView
+                style="?android:attr/textAppearanceMedium"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="16dp"
+                android:paddingBottom="4dp"
+                android:text="Warna Keseluruhan"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/colorGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="Pilihan warna keseluruhan aplikasi"
+                android:orientation="vertical">
+
+                <RadioButton
+                    android:id="@+id/colorRed"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Warna Merah"
+                    android:minHeight="52dp"
+                    android:text="Merah"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/colorBlue"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Warna Biru"
+                    android:minHeight="52dp"
+                    android:text="Biru"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/colorGreen"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Warna Hijau"
+                    android:minHeight="52dp"
+                    android:text="Hijau"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/colorPurple"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Warna Ungu"
+                    android:minHeight="52dp"
+                    android:text="Ungu"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/colorOrange"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Warna Oranye"
+                    android:minHeight="52dp"
+                    android:text="Oranye"
+                    android:textColor="#FFFFFF" />
+            </RadioGroup>
+
+            <TextView
+                style="?android:attr/textAppearanceMedium"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="16dp"
+                android:paddingBottom="4dp"
+                android:text="Ukuran Teks Keseluruhan"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/textSizeGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="Pilihan ukuran teks keseluruhan"
+                android:orientation="vertical">
+
+                <RadioButton
+                    android:id="@+id/textSmall"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Ukuran teks Kecil"
+                    android:minHeight="52dp"
+                    android:text="Kecil"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/textMedium"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Ukuran teks Sedang"
+                    android:minHeight="52dp"
+                    android:text="Sedang"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/textLarge"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Ukuran teks Besar"
+                    android:minHeight="52dp"
+                    android:text="Besar"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/textXLarge"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="Ukuran teks Sangat Besar"
+                    android:minHeight="52dp"
+                    android:text="Sangat Besar"
+                    android:textColor="#FFFFFF" />
+            </RadioGroup>
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- Bilah navigasi bawah yang sama seperti Beranda: Pengaturan terpilih. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#212121"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/setNavHome"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:contentDescription="Beranda"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:importantForAccessibility="no"
+                android:text="Beranda"
+                android:textColor="#AAAAAA"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/setNavHistory"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:contentDescription="Riwayat"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:importantForAccessibility="no"
+                android:text="Riwayat"
+                android:textColor="#AAAAAA"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/setNavPlaylist"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:contentDescription="Playlist"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:importantForAccessibility="no"
+                android:text="Playlist"
+                android:textColor="#AAAAAA"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/setNavSettings"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:contentDescription="Pengaturan"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:selected="true">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:importantForAccessibility="no"
+                android:text="Pengaturan"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

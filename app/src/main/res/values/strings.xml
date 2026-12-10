@@ -7,13 +7,13 @@
     <string name="tab_results">Hasil</string>
     <string name="nav_home">Beranda</string>
     <string name="tab_history">Riwayat</string>
-    <string name="tab_favorites">Favorit</string>
+    <string name="tab_favorites">Playlist</string>
     <string name="status_ready">Ketik judul lagu lalu tekan tombol Cari.</string>
     <string name="play">Putar</string>
     <string name="pause">Jeda</string>
     <string name="next">Lagu berikutnya</string>
     <string name="previous">Lagu sebelumnya</string>
-    <string name="favorite_add">Tambahkan ke favorit</string>
-    <string name="favorite_remove">Hapus dari favorit</string>
+    <string name="favorite_add">Simpan ke Playlist</string>
+    <string name="favorite_remove">Hapus dari Playlist</string>
     <string name="seek_position">Posisi lagu</string>
 </resources>

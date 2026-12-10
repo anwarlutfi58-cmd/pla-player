@@ -124,6 +124,24 @@ object YoutubeRepository {
         return if (own.isNotEmpty()) own else ranked
     }
 
+    /**
+     * Works of a channel known only by NAME (smart home feed): resolve
+     * the channel via channel search so the browseId path of
+     * [channelSongs] can be used; fall back to a name-only channel
+     * (ranked-search path inside [channelSongs]).
+     */
+    fun channelSongsByName(channelName: String): List<Song> {
+        val resolved = try {
+            val channels = InnerTubeClient.searchChannels(channelName)
+            SearchRanker.channelMatch(channelName, emptyList(), channels)
+        } catch (e: Exception) {
+            Log.i(TAG, "channelSongsByName resolve gagal untuk '$channelName': ${e.message}")
+            null
+        }
+        val channel = resolved ?: ChannelResult("", channelName, "")
+        return channelSongs(channel)
+    }
+
     /** Related / mix songs for Campur mode when the queue runs out. */
     fun relatedSongs(song: Song): List<Song> {
         val (source, results) = SearchChain.firstNonEmpty(
@@ -166,29 +184,49 @@ object YoutubeRepository {
             }
     }
 
-    /** Resolve a direct audio-only stream URL (highest bitrate) for a song. */
+    /**
+     * Kualitas Streaming pilihan pengguna (Pengaturan, wajib dari
+     * Lutfi). Ditanam dari Store saat aplikasi/pemutar mulai dan
+     * setiap kali pengguna mengganti pilihan. Semua jalur resolusi
+     * streaming WAJIB menghormati nilai ini.
+     */
+    @Volatile
+    var streamingQuality: StreamingQuality = StreamingQuality.MENENGAH
+
+    private fun cacheKey(song: Song): String = "${song.id}|${streamingQuality.name}"
+
+    /** Resolve a direct audio-only stream URL at the user's streaming quality. */
     fun resolveAudioUrl(song: Song): String {
-        streamCache[song.id]?.let { return it }
+        streamCache[cacheKey(song)]?.let { return it }
+        val quality = streamingQuality
         val (source, url) = SearchChain.firstSuccess(
             listOf(
-                "NewPipe" to { resolveViaExtractor(song) },
-                "Invidious" to { InvidiousFallback.resolveAudioUrl(song.id) },
-                "InnerTube" to { InnerTubeClient.resolveAudioUrl(song.id) }
+                "NewPipe" to { resolveViaExtractor(song, quality) },
+                "Invidious" to { InvidiousFallback.resolveAudioUrl(song.id, quality) },
+                "InnerTube" to { InnerTubeClient.resolveAudioUrl(song.id, quality) }
             )
         )
-        Log.i(TAG, "audio '${song.title}' OK via $source")
-        streamCache[song.id] = url
+        Log.i(TAG, "audio '${song.title}' OK via $source (kualitas $quality)")
+        streamCache[cacheKey(song)] = url
         return url
     }
 
-    private fun resolveViaExtractor(song: Song): String {
+    /** Pra-muat lagu berikutnya: resolusi URL-nya saja (masuk cache), tanpa memutar. */
+    fun prefetch(song: Song) {
+        try {
+            resolveAudioUrl(song)
+        } catch (e: Exception) {
+            Log.i(TAG, "prefetch gagal untuk '${song.title}': ${e.message}")
+        }
+    }
+
+    private fun resolveViaExtractor(song: Song, quality: StreamingQuality): String {
         ensureInit()
         val service = NewPipe.getService(ServiceList.YouTube.serviceId)
         val extractor = service.getStreamExtractor(song.pageUrl)
         extractor.fetchPage()
-        val best = extractor.audioStreams
-            .filter { !it.content.isNullOrBlank() }
-            .maxByOrNull { it.bitrate }
+        val streams = extractor.audioStreams.filter { !it.content.isNullOrBlank() }
+        val best = AudioQualityPolicy.pick(streams, quality, { it.bitrate.toLong() }, { true })
             ?: throw IllegalStateException("Aliran audio tidak ditemukan untuk lagu ini.")
         return best.content
     }
@@ -248,7 +286,7 @@ object YoutubeRepository {
     }
 
     fun clearCachedStream(song: Song) {
-        streamCache.remove(song.id)
+        streamCache.keys.removeAll { it.startsWith("${song.id}|") }
     }
 
     private fun videoIdOf(url: String): String {

@@ -98,9 +98,11 @@ class SongAdapter(
 
         val fav = isFavorite(song)
         holder.favoriteBtn.isSelected = fav
-        holder.favoriteBtn.setColorFilter(if (fav) Color.parseColor("#FF0000") else Color.parseColor("#AAAAAA"))
+        holder.favoriteBtn.setColorFilter(
+            if (fav) Store.accentColor(holder.itemView.context).colorInt else Color.parseColor("#AAAAAA")
+        )
         holder.favoriteBtn.contentDescription =
-            if (fav) "Hapus favorit ${song.title}" else "Favoritkan ${song.title}"
+            if (fav) "Hapus dari Playlist ${song.title}" else "Simpan ke Playlist ${song.title}"
         holder.favoriteBtn.setOnClickListener { onFavoriteClick(song) }
 
         holder.moreBtn.contentDescription = "Pilihan lain untuk ${song.title}"

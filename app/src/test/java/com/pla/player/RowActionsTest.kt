@@ -59,7 +59,7 @@ class RowActionsTest {
 
         // Labels are explicit and carry the song title.
         assertEquals("Pilihan lain untuk Judul a", holder.moreBtn.contentDescription.toString())
-        assertEquals("Favoritkan Judul a", holder.favoriteBtn.contentDescription.toString())
+        assertEquals("Simpan ke Playlist Judul a", holder.favoriteBtn.contentDescription.toString())
         assertFalse(holder.favoriteBtn.isSelected)
 
         assertTrue(holder.moreBtn.performClick())
@@ -96,7 +96,7 @@ class RowActionsTest {
     }
 
     @Test
-    fun heartOnHistoryRowFavoritesAndAnnouncesAndAppearsOnFavoritesPage() {
+    fun heartOnHistoryRowSavesToPlaylistAndAnnouncesAndAppearsOnPlaylistPage() {
         val appCtx = ApplicationProvider.getApplicationContext<Context>()
         // Clean slate for the shared stores.
         Store.toggleFavorite(appCtx, song("h1")).let { if (it) Store.toggleFavorite(appCtx, song("h1")) }
@@ -112,16 +112,16 @@ class RowActionsTest {
         assertEquals(1, list.childCount)
         val row = list.getChildAt(0)
         val heart = row.findViewById<View>(R.id.rowFavorite)
-        assertEquals("Favoritkan Judul h1", heart.contentDescription.toString())
+        assertEquals("Simpan ke Playlist Judul h1", heart.contentDescription.toString())
 
         assertTrue(heart.performClick())
         assertTrue(Store.isFavorite(activity.applicationContext, song("h1")))
-        assertTrue(status.text.toString().contains("Ditambahkan ke favorit: Judul h1"))
+        assertTrue(status.text.toString().contains("Ditambahkan ke Playlist: Judul h1"))
 
-        // And it is now on the Favorites page.
+        // And it is now on the Playlist page.
         activity.findViewById<View>(R.id.navFavorites).performClick()
         assertEquals(1, list.adapter?.itemCount)
-        assertTrue(status.text.toString().contains("Lagu favorit: 1 lagu"))
+        assertTrue(status.text.toString().contains("Playlist: 1 lagu"))
 
         controller.pause().stop().destroy()
     }
