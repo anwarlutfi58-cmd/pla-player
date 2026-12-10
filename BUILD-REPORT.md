@@ -4,6 +4,83 @@ Tanggal: Minggu, 2026-12-06 (WIB)
 Repo: https://github.com/anwarlutfi58-cmd/pla-player
 Package: `com.pla.player` — Nama aplikasi: **PLA Player**
 
+## PERBAIKAN CRASH KELAS GALAXY A10s (RAM 2 GB, 32-bit) — Jumat, 2026-12-11 (WIB)
+
+Laporan Lutfi: PLA Player di Samsung Galaxy A10s milik orang lain
+"tiba-tiba terhenti antara ketika memutar lagu atau ketika mengetik",
+pemicu persis belum diketahui (pemilik belum membalas). Perbaikan
+proaktif dari audit kode kedua jalur; penyebab yang TERBUKTI dari kode
+diperbaiki, yang tidak terbukti tidak dikarang.
+
+| Cek | Hasil |
+|---|---|
+| GitHub Actions **Build APK** run **48653036974** | ✅ SUCCESS (tes unit/Robolectric termasuk 8 tes baru LowRamHardeningTest, tes emulator MediaController, assembleRelease) |
+| Artifact **PLA-Player** | ✅ Satu-satunya artifact, **8.530.569 byte** (zip; `app-release.apk` **9.689.997 byte**), tidak kosong |
+| Workflow di repo | ✅ Tetap SATU: `build.yml` |
+| Sertifikat APK release (SHA-256) | `3C:F4:FF:F1:73:AF:5E:17:D9:F3:18:F3:B8:71:E0:56:22:7B:A1:CA:BA:54:3F:EF:25:E7:A3:51:E1:13:C2:8F` — sama persis, menimpa langsung tanpa lepas-pasang |
+| Versi | 1.1 (versionCode 2) — pemilik A10s bisa memastikan versi baru terpasang |
+| Native library | ✅ APK TIDAK memuat `.so` sama sekali (diperiksa dari APK run ini dan run sebelumnya) — ABI 32-bit A10s bukan masalah |
+| Emulator RAM kecil/API 29-30 32-bit | ⚠️ Tidak tersedia di CI ini; bukti = tes unit/Robolectric + emulator API 34 yang sudah ada. Bukti akhir tetap di A10s pemiliknya |
+
+### Jalur mengetik / pencarian — terbukti & diperbaiki
+1. **JSON tersimpan rusak = crash**: `Store.readList` dan
+   `searchHistory` memanggil `JSONArray(raw)` tanpa penjagaan; data
+   rusak (penyimpanan lambat terputus) melempar JSONException di
+   layar utama/setiap ketikan. Sekarang daftar rusak dianggap kosong.
+2. **Parse ulang di thread utama**: `isFavorite` mem-parse seluruh
+   JSON Playlist untuk SETIAP baris daftar; riwayat pencarian
+   di-parse pada SETIAP ketikan. Sekarang hasil parse di-cache dan
+   hanya diulang bila teks tersimpan berubah.
+3. **Pencarian menumpuk**: pencarian baru tidak membatalkan yang
+   lama (coroutine jaringan + parsing JSON besar bertumpuk, hasil
+   lama bisa menimpa yang baru) dan `CancellationException` ditelan
+   `catch (Exception)`. Sekarang pencarian lama dibatalkan dan
+   pembatalan diteruskan dengan benar. Mengetik sendiri terbukti
+   TIDAK memicu pencarian jaringan (hanya saran lokal).
+4. **Thumbnail terbesar untuk gambar kecil**: semua jalur mengambil
+   thumbnail terbesar YouTube (bisa 1280x720) untuk gambar daftar
+   72x54dp; cache gambar Coil bawaan 25% kelas memori + crossfade.
+   Sekarang dipilih thumbnail terkecil yang cukup tajam (target
+   lebar 320px, `ThumbnailPolicy`), cache gambar dibatasi 12% /
+   disk 32 MB, crossfade mati (`PlaApplication`).
+
+### Jalur memutar — terbukti & diperbaiki
+1. **Cache aliran HashMap diubah bersamaan**: `streamCache` adalah
+   `mutableMapOf` yang dibaca/ditulis beberapa thread IO sekaligus
+   (pra-muat lagu berikut berjalan saat lagu diputar) — HashMap yang
+   diubah bersamaan bisa rusak/berputar tak berujung. Sekarang
+   `ConcurrentHashMap`.
+2. **Service hanya menangkap Exception**: `OutOfMemoryError` saat
+   membuat player di HP RAM kecil menjadi crash. Sekarang
+   `Throwable` ditangkap, service berhenti bersih, pemutar lokal
+   mengambil alih. Cache aliran yang gagal dibuka (terkunci/rusak/
+   penyimpanan penuh) tidak lagi menggagalkan pemutar — memutar
+   tanpa cache.
+3. **Profil adaptif RAM kecil** (`DeviceTuning`): hitungan jujur —
+   buffer 120 detik @128 kbps hanya ±1,9 MB, jadi durasi buffer
+   bukan beban RAM utama; yang diringankan di perangkat ≤±2,6 GB /
+   low-RAM adalah gabungan tekanannya: buffer min 15 dtk / maks
+   45 dtk, batas byte buffer eksplisit 4 MB, cache aliran 50 MB
+   (bukan 150 MB) agar tidak memenuhi penyimpanan A10s. HP normal
+   termasuk HP Lutfi TIDAK berubah (30/120 dtk, cache 150 MB).
+4. **Yang diperiksa dan terbukti bukan masalah**: foreground
+   service mediaPlayback + izin di Android 9-11; restart service
+   setelah proses dibunuh (state null dijaga di semua jalur);
+   `largeHeap` sengaja TIDAK diset (memperburuk HP RAM kecil).
+
+### Pencatat crash (bukti untuk laporan berikutnya)
+`CrashRecorder` + `PlaApplication`: exception tak tertangkap dicatat
+ke berkas kecil sebelum aplikasi tertutup (tidak menelan crash),
+lalu saat dibuka lagi ditampilkan SEKALI sebagai status jujur
+"Aplikasi sebelumnya terhenti. Kesalahan: ..." agar pemilik A10s
+bisa menyampaikan teks kesalahannya persis.
+
+### Masih butuh keterangan pemilik A10s
+Pemicu persisnya (memutar lagu apa / mengetik apa), versi Android
+A10s-nya, ruang penyimpanan tersisa, dan — bila masih terhenti di
+versi 1.1 — teks status "sebelumnya terhenti" yang muncul saat
+aplikasi dibuka lagi.
+
 ## BERANDA CERDAS + PLAYLIST + PENGATURAN + TAHAN SINYAL JELEK — Kamis, 2026-12-10 (WIB)
 
 Empat paket permintaan Lutfi dalam SATU build (commit fitur `53a1b6c`,
