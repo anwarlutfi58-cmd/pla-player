@@ -1,6 +1,7 @@
 package com.pla.player
 
 import android.content.Context
+import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.Button
@@ -27,7 +28,8 @@ class SearchBoxLayoutTest {
     private val ctx: Context get() = ApplicationProvider.getApplicationContext()
 
     private fun assertSearchButtonInsideBox(layoutRes: Int) {
-        val root = LayoutInflater.from(ctx).inflate(layoutRes, null) as ViewGroup
+        val themed = ContextThemeWrapper(ctx, R.style.Theme_PLAPlayer)
+        val root = LayoutInflater.from(themed).inflate(layoutRes, null) as ViewGroup
         val box = root.findViewById<ViewGroup>(R.id.searchBox)
         val input = root.findViewById<EditText>(R.id.searchInput)
         val button = root.findViewById<Button>(R.id.searchButton)
