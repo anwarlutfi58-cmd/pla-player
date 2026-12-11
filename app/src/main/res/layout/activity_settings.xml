@@ -281,6 +281,15 @@
                     android:text="Sangat Besar"
                     android:textColor="#FFFFFF" />
             </RadioGroup>
+
+            <Button
+                android:id="@+id/dislikedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:contentDescription="Lagu Tidak Disukai. Ketuk dua kali untuk melihat daftarnya dan membatalkan tanda."
+                android:minHeight="52dp"
+                android:text="Lagu Tidak Disukai" />
         </LinearLayout>
     </ScrollView>
 

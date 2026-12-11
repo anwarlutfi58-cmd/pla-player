@@ -24,6 +24,7 @@ class PlaApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         CrashRecorder.install(this)
+        DislikedSongs.load(this)
     }
 
     override fun newImageLoader(): ImageLoader =

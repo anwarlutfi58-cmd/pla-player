@@ -50,6 +50,8 @@ class MainActivity : PlaBaseActivity() {
 
     private var displayedSongs: List<Song> = emptyList()
     private var homeFeedSongs: List<Song>? = null
+    private var selectedCategory: MoodCategories.Category? = null
+    private var categorySongs: List<Song> = emptyList()
     private var homeFeedChannels: List<String> = emptyList()
 
     private lateinit var playlistBar: View
@@ -141,6 +143,7 @@ class MainActivity : PlaBaseActivity() {
         searchInput.contentDescription =
             "Kolom pencarian lagu. Ketuk dua kali untuk membuka halaman pencarian."
         findViewById<Button>(R.id.searchButton).setOnClickListener(openSearch)
+        findViewById<Button>(R.id.moodButton).setOnClickListener { showMoodChooser() }
 
         findViewById<View>(R.id.navHome).setOnClickListener { showMode(Mode.RESULTS) }
         findViewById<View>(R.id.navHistory).setOnClickListener { showMode(Mode.HISTORY) }
@@ -207,6 +210,15 @@ class MainActivity : PlaBaseActivity() {
         playlistBar.visibility = if (newMode == Mode.PLAYLIST) View.VISIBLE else View.GONE
         when (newMode) {
             Mode.RESULTS -> {
+                val category = selectedCategory
+                if (category != null && categorySongs.isNotEmpty()) {
+                    displayedSongs = categorySongs
+                    adapter.submit(rowsFor(categorySongs))
+                    statusText.text =
+                        "${category.label}: ${categorySongs.size} lagu berkumpul di Beranda. " +
+                            "Ketuk lagu untuk memutar, antrean mengikuti daftar ini."
+                    return
+                }
                 val feed = homeFeedSongs
                 if (!feed.isNullOrEmpty()) {
                     displayHomeFeed(feed)
@@ -339,6 +351,64 @@ class MainActivity : PlaBaseActivity() {
         coordinator.playIndex(0)
     }
 
+    // ------------------------------------------------- mood & kategori
+
+    /**
+     * Pilihan mood/kategori dekat kolom pencarian (Lutfi 2026-12-12):
+     * daftar VERTIKAL satu pilihan per baris. Ketuk mood/kategori ->
+     * isinya berkumpul di daftar Beranda; pilihan pertama jalan
+     * kembali ke Saran Beranda Cerdas biasa.
+     */
+    private fun showMoodChooser() {
+        val labels = MoodCategories.dialogLabels()
+        AlertDialog.Builder(this)
+            .setTitle("Pilihan Mood dan Kategori")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == 0) {
+                    selectedCategory = null
+                    categorySongs = emptyList()
+                    showMode(Mode.RESULTS)
+                    if (homeFeedSongs.isNullOrEmpty()) loadHomeFeed()
+                } else {
+                    loadCategory(MoodCategories.categories[which - 1])
+                }
+            }
+            .show()
+    }
+
+    private fun loadCategory(category: MoodCategories.Category) {
+        mode = Mode.RESULTS
+        updateNavSelection()
+        playlistBar.visibility = View.GONE
+        loadingBar.visibility = View.VISIBLE
+        statusText.text = "Mengumpulkan ${category.label}..."
+        lifecycleScope.launch {
+            val songs = try {
+                withContext(Dispatchers.IO) {
+                    categoryFetcherOverride?.invoke(category)
+                        ?: YoutubeRepository.search(category.query)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            loadingBar.visibility = View.GONE
+            if (songs.isEmpty()) {
+                statusText.text =
+                    "${category.label} belum bisa dimuat. Periksa koneksi internet, lalu coba lagi."
+                return@launch
+            }
+            selectedCategory = category
+            categorySongs = songs
+            displayedSongs = songs
+            adapter.submit(rowsFor(songs))
+            statusText.text =
+                "${category.label}: ${songs.size} lagu berkumpul di Beranda. " +
+                    "Ketuk lagu untuk memutar, antrean mengikuti daftar ini."
+        }
+    }
+
     // -------------------------------------------------------- home feed
 
     private fun displayHomeFeed(feed: List<Song>) {
@@ -367,7 +437,8 @@ class MainActivity : PlaBaseActivity() {
             return
         }
         val playedIds = Store.history(this).map { it.id }.toHashSet()
-        val cached = Store.homeFeed(this).filter { it.id !in playedIds }
+        val cached = DislikedSongs.filter(ShortsFilter.filter(Store.homeFeed(this)))
+            .filter { it.id !in playedIds }
         val cacheFresh = System.currentTimeMillis() - Store.homeFeedSavedAt(this) < HOME_FEED_TTL_MS
         if (cached.isNotEmpty()) {
             homeFeedSongs = cached
@@ -439,6 +510,13 @@ class MainActivity : PlaBaseActivity() {
             onDownload = { downloadSong(it) },
             onPlaylistChanged = {
                 if (mode == Mode.PLAYLIST) showPlaylistPage() else adapter.refreshSong(song)
+            },
+            onDisliked = { disliked ->
+                // Lagu tidak disukai langsung hilang dari daftar tampil.
+                displayedSongs = displayedSongs.filter { it.id != disliked.id }
+                categorySongs = categorySongs.filter { it.id != disliked.id }
+                homeFeedSongs = homeFeedSongs?.filter { it.id != disliked.id }
+                adapter.submit(rowsFor(displayedSongs))
             }
         )
     }
@@ -513,6 +591,9 @@ class MainActivity : PlaBaseActivity() {
 
         /** Pengait tes Beranda Cerdas (Robolectric tanpa jaringan). */
         var homeFeedFetcherOverride: ((String) -> List<Song>)? = null
+
+        /** Pengait tes mood/kategori (Robolectric tanpa jaringan). */
+        var categoryFetcherOverride: ((MoodCategories.Category) -> List<Song>)? = null
     }
 
 

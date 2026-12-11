@@ -174,4 +174,25 @@ class LiveNetworkProofTest {
         )
         println("LIVE_SHORTS_PROOF=PASS")
     }
+
+    /**
+     * Bukti live mood/kategori Beranda (Lutfi 2026-12-12): beberapa
+     * kategori termasuk Berita benar-benar menghasilkan daftar nyata
+     * tanpa Shorts — bukan kategori kosong/pajangan.
+     */
+    @Test
+    fun liveMoodCategoriesProduceRealLists() {
+        assumeTrue("PLA_LIVE != 1 — live proof dilewati", System.getenv("PLA_LIVE") == "1")
+        for (label in listOf("Mood Santai", "Mood Semangat", "Berita", "Dangdut")) {
+            val category = MoodCategories.categories.first { it.label == label }
+            val results = YoutubeRepository.search(category.query)
+            println("LIVE_CATEGORY $label=${results.size} first=${results.firstOrNull()?.title}")
+            assertTrue("Kategori $label kosong", results.isNotEmpty())
+            assertTrue(
+                "Kategori $label tidak boleh memuat Shorts",
+                results.none { ShortsFilter.isShort(it) }
+            )
+        }
+        println("LIVE_CATEGORY_PROOF=PASS")
+    }
 }

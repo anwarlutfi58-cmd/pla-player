@@ -49,6 +49,14 @@ object QueueManager {
         return if (p == -1) null else select(p)
     }
 
+    /** Keluarkan lagu dari antrean (mis. ditandai Tidak disukai). */
+    fun removeById(id: String): Boolean {
+        val index = queue.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        removeAt(index)
+        return true
+    }
+
     fun clear() {
         queue = emptyList()
         currentIndex = -1

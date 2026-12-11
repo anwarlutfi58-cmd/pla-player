@@ -895,6 +895,27 @@ class PlayerCoordinator(
         onPlaybackStateChanged()
     }
 
+    /**
+     * Tandai lagu Tidak disukai: tersimpan permanen, dikeluarkan dari
+     * antrean, dan bila sedang diputar langsung pindah ke berikutnya.
+     * Lagu itu tidak tampil lagi di mana pun (saringan repository).
+     */
+    fun dislikeSong(song: Song) = onMain {
+        DislikedSongs.mark(appContext, song)
+        val wasCurrent = QueueManager.current?.id == song.id
+        QueueManager.removeById(song.id)
+        preparedNextSongId = null
+        preparedForSongId = null
+        persistState()
+        onStatus("Tidak disukai: ${song.title}. Lagu ini tidak akan tampil lagi.")
+        if (wasCurrent && wantPlaying) {
+            advance(manual = true, reason = "lagu tidak disukai")
+        } else {
+            prepareNextItem()
+        }
+        onPlaybackStateChanged()
+    }
+
     fun playPrevious() = onMain { playPreviousOnMain() }
 
     private fun playPreviousOnMain() {

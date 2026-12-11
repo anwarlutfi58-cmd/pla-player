@@ -19,10 +19,13 @@ object SongMenu {
         coordinator: PlayerCoordinator?,
         onStatus: (String) -> Unit,
         onDownload: (Song) -> Unit,
-        onPlaylistChanged: () -> Unit = {}
+        onPlaylistChanged: () -> Unit = {},
+        onDisliked: (Song) -> Unit = {}
     ) {
         val inActive = Store.isInActivePlaylist(activity, song)
         val items = mutableListOf(
+            if (inActive) "Sukai, terpilih" else "Sukai",
+            "Tidak disukai",
             "Bagikan",
             "Putar Berikutnya",
             "Tambah ke Antrean",
@@ -34,6 +37,30 @@ object SongMenu {
             .setTitle(song.title)
             .setItems(items.toTypedArray()) { _, which ->
                 when (items[which]) {
+                    "Sukai", "Sukai, terpilih" -> {
+                        // Sukai = tersimpan di Playlist aktif yang sama
+                        // dengan tombol hati/Simpan ke Playlist.
+                        val nowLiked = Store.toggleActivePlaylist(activity, song)
+                        onStatus(
+                            if (nowLiked) "Disukai dan disimpan ke Playlist " +
+                                "${Store.activePlaylist(activity).name}: ${song.title}"
+                            else "Sukai dibatalkan, dihapus dari Playlist: ${song.title}"
+                        )
+                        onPlaylistChanged()
+                    }
+                    "Tidak disukai" -> {
+                        if (coordinator != null) {
+                            coordinator.dislikeSong(song)
+                        } else {
+                            DislikedSongs.mark(activity, song)
+                            QueueManager.removeById(song.id)
+                            onStatus(
+                                "Tidak disukai: ${song.title}. " +
+                                    "Lagu ini tidak akan tampil lagi."
+                            )
+                        }
+                        onDisliked(song)
+                    }
                     "Bagikan" -> {
                         activity.startActivity(
                             Intent.createChooser(ShareHelper.shareIntent(song), "Bagikan lagu")

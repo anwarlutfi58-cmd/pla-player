@@ -59,6 +59,17 @@
             android:textColor="#FFFFFF" />
     </FrameLayout>
 
+    <Button
+        android:id="@+id/moodButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginTop="8dp"
+        android:contentDescription="Pilihan mood dan kategori. Ketuk dua kali untuk memilih mood musik, Berita, dan kategori lain."
+        android:minHeight="48dp"
+        android:text="Pilihan Mood dan Kategori" />
+
     <TextView
         android:id="@+id/statusText"
         android:layout_width="match_parent"

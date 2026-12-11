@@ -3,6 +3,8 @@ package com.pla.player
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
+import android.app.AlertDialog
+import android.widget.Button
 import android.widget.RadioGroup
 import android.widget.Switch
 import android.widget.TextView
@@ -128,6 +130,8 @@ class SettingsActivity : PlaBaseActivity() {
             }
         }
 
+        findViewById<Button>(R.id.dislikedButton).setOnClickListener { showDislikedList() }
+
         findViewById<View>(R.id.setNavHome).setOnClickListener { openMain("RESULTS") }
         findViewById<View>(R.id.setNavHistory).setOnClickListener { openMain("HISTORY") }
         findViewById<View>(R.id.setNavPlaylist).setOnClickListener { openMain("PLAYLIST") }
@@ -141,5 +145,31 @@ class SettingsActivity : PlaBaseActivity() {
         }
         startActivity(intent)
         finish()
+    }
+
+    /**
+     * Daftar Lagu Tidak Disukai: jalan membatalkan tanda bila berubah
+     * pikiran. Selama tanda ada, lagu benar-benar tidak tampil di
+     * pencarian, Beranda, mood/kategori, lagu serupa, dan antrean.
+     */
+    private fun showDislikedList() {
+        val songs = DislikedSongs.all(this)
+        if (songs.isEmpty()) {
+            statusText.text =
+                "Belum ada lagu yang ditandai Tidak disukai. " +
+                    "Tandai lewat tombol Tidak disukai di layar lagu atau menu titik tiga."
+            return
+        }
+        val labels = songs.map { "${it.title} — ${it.channel}. Ketuk untuk membatalkan tanda." }
+        AlertDialog.Builder(this)
+            .setTitle("Lagu Tidak Disukai (${songs.size})")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val song = songs[which]
+                DislikedSongs.unmark(this, song)
+                statusText.text =
+                    "Tanda Tidak disukai dibatalkan: ${song.title}. Lagu ini boleh tampil lagi."
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
     }
 }

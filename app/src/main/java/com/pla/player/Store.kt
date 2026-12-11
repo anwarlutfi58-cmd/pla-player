@@ -35,6 +35,7 @@ object Store {
     private const val KEY_QUEUE_STATE = "queue_state"
     private const val KEY_QUEUE_INDEX = "queue_state_index"
     private const val KEY_WANT_PLAYING = "want_playing"
+    private const val KEY_DISLIKED = "disliked_songs"
     private const val MAX_HISTORY = 50
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -682,4 +683,21 @@ object Store {
     /** Pengguna terakhir memang ingin lagu berbunyi (bukan berhenti). */
     fun playbackWantPlaying(ctx: Context): Boolean =
         prefs(ctx).getBoolean(KEY_WANT_PLAYING, false)
+
+    /** Lagu Tidak Disukai: tersimpan permanen, tidak tampil lagi. */
+    fun dislikedSongs(ctx: Context): List<Song> = readList(ctx, KEY_DISLIKED)
+
+    @Synchronized
+    fun addDisliked(ctx: Context, song: Song) {
+        val list = readList(ctx, KEY_DISLIKED)
+        if (list.none { it.id == song.id }) {
+            list.add(0, song)
+            writeList(ctx, KEY_DISLIKED, list)
+        }
+    }
+
+    @Synchronized
+    fun removeDisliked(ctx: Context, song: Song) {
+        writeList(ctx, KEY_DISLIKED, readList(ctx, KEY_DISLIKED).filter { it.id != song.id })
+    }
 }

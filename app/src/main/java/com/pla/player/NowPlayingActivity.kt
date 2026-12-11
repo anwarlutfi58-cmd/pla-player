@@ -140,6 +140,21 @@ class NowPlayingActivity : PlaBaseActivity() {
         playPause.setOnClickListener { coordinator.togglePlayPause() }
         findViewById<ImageButton>(R.id.npNext).setOnClickListener { coordinator.playNext() }
         findViewById<ImageButton>(R.id.npPrev).setOnClickListener { coordinator.playPrevious() }
+        findViewById<Button>(R.id.npLike).setOnClickListener {
+            val song = QueueManager.current ?: return@setOnClickListener
+            val nowLiked = Store.toggleActivePlaylist(this, song)
+            val name = Store.activePlaylist(this).name
+            statusText.text =
+                if (nowLiked) "Disukai dan disimpan ke Playlist $name: ${song.title}"
+                else "Sukai dibatalkan, dihapus dari Playlist $name: ${song.title}"
+            refreshFavoriteButton()
+        }
+        findViewById<Button>(R.id.npDislike).setOnClickListener {
+            val song = QueueManager.current ?: return@setOnClickListener
+            coordinator.dislikeSong(song)
+            statusText.text =
+                "Tidak disukai: ${song.title}. Lagu ini tidak akan tampil lagi."
+        }
         favoriteBtn.setOnClickListener {
             val song = QueueManager.current ?: return@setOnClickListener
             val nowFavorite = Store.toggleActivePlaylist(this, song)
@@ -387,6 +402,12 @@ class NowPlayingActivity : PlaBaseActivity() {
         val label = if (fav) getString(R.string.favorite_remove) else getString(R.string.favorite_add)
         favoriteBtn.text = label
         favoriteBtn.contentDescription = label
+        val likeBtn = findViewById<Button>(R.id.npLike)
+        likeBtn.text = if (fav) "Sukai, terpilih" else "Sukai"
+        likeBtn.contentDescription =
+            if (fav) "Sukai, terpilih. Ketuk dua kali untuk membatalkan."
+            else "Sukai. Ketuk dua kali untuk menyimpan ke Playlist."
+        likeBtn.isSelected = fav
     }
 
     private fun refreshPlayPauseIcon() {

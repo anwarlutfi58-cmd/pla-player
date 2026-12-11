@@ -180,6 +180,24 @@
             android:text="@string/favorite_add" />
 
         <Button
+            android:id="@+id/npLike"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:contentDescription="Sukai"
+            android:minHeight="48dp"
+            android:text="Sukai" />
+
+        <Button
+            android:id="@+id/npDislike"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:contentDescription="Tidak disukai"
+            android:minHeight="48dp"
+            android:text="Tidak disukai" />
+
+        <Button
             android:id="@+id/npMode"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
