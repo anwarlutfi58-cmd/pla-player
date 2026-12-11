@@ -117,6 +117,18 @@ class PlaybackConnectionTest {
         }
 
         // Berikutnya dari notifikasi/Bluetooth sampai ke handler antrean.
+        // Di pemakaian nyata lagu berikutnya disiapkan sebagai item
+        // kedua; tes meniru keadaan itu (controller menyaring perintah
+        // Berikutnya bila timeline hanya satu item).
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val uri = Uri.parse("android.resource://${context.packageName}/${R.raw.tone}")
+            val item = MediaItem.Builder().setUri(uri).setMediaId("tone-1").build()
+            val nextItem = MediaItem.Builder().setUri(uri).setMediaId("tone-2").build()
+            ctrl.setMediaItems(listOf(item, nextItem))
+            ctrl.prepare()
+            ctrl.play()
+        }
+        Thread.sleep(1000)
         val nextLatch = CountDownLatch(1)
         TransportBridge.handler = { action ->
             if (action == TransportBridge.Action.NEXT) nextLatch.countDown()
