@@ -719,6 +719,17 @@ class PlayerCoordinator(
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        // Kejadian untuk media item yang bukan lagu antrean berjalan
+        // (mis. pemutar dipakai jalur lain) bukan urusan antrean ini:
+        // jangan memajukan antrean karenanya.
+        val itemId = activePlayer()?.currentMediaItem?.mediaId
+        if (itemId != null && QueueManager.current != null &&
+            itemId != QueueManager.current!!.id &&
+            itemId != preparedNextSongId
+        ) {
+            onPlaybackStateChanged()
+            return
+        }
         if (playbackState == Player.STATE_ENDED) {
             // Item siap membuat pemutar berpindah sendiri (tidak ENDED);
             // ENDED berarti tidak ada item siap. Penjaga: pindah hanya
@@ -783,6 +794,10 @@ class PlayerCoordinator(
     }
 
     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+        val itemId = activePlayer()?.currentMediaItem?.mediaId
+        if (itemId != null && QueueManager.current != null &&
+            itemId != QueueManager.current!!.id
+        ) return
         handleStreamError()
     }
 
