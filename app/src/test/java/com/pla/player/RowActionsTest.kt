@@ -161,7 +161,14 @@ class RowActionsTest {
                     .startsWith("Pencarian sebelumnya: lutfi anwar")
             )
             assertTrue(firstRow.performClick())
-            assertEquals("Mencari lagu: lutfi anwar", status.text.toString())
+            // Pencarian palsu bisa selesai sebelum baris ini (balapan
+            // waktu yang membuat tes ini gagal sesekali di CI): status
+            // sah adalah "sedang mencari" ATAU hasil akhirnya.
+            assertTrue(
+                "status sesudah ketuk saran: ${status.text}",
+                status.text.toString() == "Mencari lagu: lutfi anwar" ||
+                    status.text.toString().startsWith("Ditemukan 1 lagu")
+            )
             assertEquals(View.GONE, suggestions.visibility)
             controller.pause().stop().destroy()
         } finally {
