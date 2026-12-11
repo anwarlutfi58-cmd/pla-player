@@ -89,6 +89,20 @@ jobs:
           PLA_KEY_ALIAS: ${{ secrets.PLA_KEY_ALIAS }}
           PLA_KEY_PASSWORD: ${{ secrets.PLA_KEY_PASSWORD }}
 
+      # Penjaga metadata versi: APK wajib benar-benar membawa versionCode/
+      # versionName skema katalog (10000+run / 1.1.run). Pernah kejadian env
+      # diset workflow tetapi tidak dibaca gradle, sehingga katalog PLA Store
+      # dan APK tidak sepakat dan tombol Perbarui tidak muncul.
+      - name: Verify APK version metadata
+        run: |
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          BADGING=$("$AAPT" dump badging app/build/outputs/apk/release/app-release.apk | head -1)
+          echo "$BADGING"
+          echo "$BADGING" | grep -q "versionCode='$((10000 + GITHUB_RUN_NUMBER))'"
+          echo "$BADGING" | grep -q "versionName='1.1.$GITHUB_RUN_NUMBER'"
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
