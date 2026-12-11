@@ -59,6 +59,8 @@ dependencies {
     implementation("androidx.media3:media3-datasource:1.4.1")
     implementation("androidx.media3:media3-database:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
+    // MediaStyle untuk notifikasi pemutaran sendiri (aksi eksplisit).
+    implementation("androidx.media:media:1.7.0")
     implementation("androidx.media3:media3-common:1.4.1")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")

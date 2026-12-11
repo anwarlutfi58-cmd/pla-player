@@ -2,7 +2,12 @@ package com.pla.player
 
 import android.app.PendingIntent
 import android.content.Context
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.core.graphics.drawable.IconCompat
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat as MediaNotificationCompat
 import androidx.media3.common.Player
@@ -102,20 +107,20 @@ class PlaMediaNotificationProvider(
             .addAction(
                 actionFactory.createMediaAction(
                     mediaSession, Player.COMMAND_SEEK_TO_PREVIOUS,
-                    "Sebelumnya", R.drawable.ic_prev
+                    "Sebelumnya", icon(R.drawable.ic_prev)
                 )
             )
             .addAction(
                 actionFactory.createMediaAction(
                     mediaSession, Player.COMMAND_PLAY_PAUSE,
                     if (playing) "Jeda" else "Putar",
-                    if (playing) R.drawable.ic_pause else R.drawable.ic_play
+                    icon(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
                 )
             )
             .addAction(
                 actionFactory.createMediaAction(
                     mediaSession, Player.COMMAND_SEEK_TO_NEXT,
-                    "Berikutnya", R.drawable.ic_next
+                    "Berikutnya", icon(R.drawable.ic_next)
                 )
             )
             .addAction(
@@ -133,10 +138,27 @@ class PlaMediaNotificationProvider(
         return MediaNotification(NOTIFICATION_ID, builder.build())
     }
 
-    override fun getNotificationChannelInfo(): MediaNotification.Provider.NotificationChannelInfo =
-        MediaNotification.Provider.NotificationChannelInfo(
-            CHANNEL_ID, R.string.notification_channel_name
-        )
+    override fun handleCustomCommand(
+        mediaSession: MediaSession, customAction: String, extras: Bundle
+    ): Boolean = false
+
+    private fun icon(resId: Int): IconCompat =
+        IconCompat.createWithResource(context, resId)
+
+    init {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (manager?.getNotificationChannel(CHANNEL_ID) == null) {
+                manager?.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID,
+                        context.getString(R.string.notification_channel_name),
+                        NotificationManager.IMPORTANCE_LOW
+                    )
+                )
+            }
+        }
+    }
 
     private fun serviceIntent(action: String, requestCode: Int): PendingIntent =
         PendingIntent.getService(
