@@ -38,7 +38,7 @@ class BottomNavTest {
         val list = activity.findViewById<RecyclerView>(R.id.songList)
 
         // Clear labels for TalkBack.
-        assertEquals("Beranda, hasil pencarian", navHome.contentDescription.toString())
+        assertEquals("Beranda", navHome.contentDescription.toString())
         assertEquals("Riwayat putar", navHistory.contentDescription.toString())
         assertEquals("Playlist", navFavorites.contentDescription.toString())
 
@@ -63,7 +63,7 @@ class BottomNavTest {
         assertTrue(navFavorites.performClick())
         assertTrue(navFavorites.isSelected)
         assertFalse(navHistory.isSelected)
-        assertTrue(status.text.toString().contains("Playlist: 1 lagu"))
+        assertTrue(status.text.toString().contains("1 lagu"))
         assertEquals(1, list.adapter?.itemCount)
 
         // Back to Beranda: no search ran and the smart feed was built

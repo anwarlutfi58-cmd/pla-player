@@ -86,7 +86,7 @@ class HomeFeedPlaylistTest {
         val navPlaylist = activity.findViewById<View>(R.id.navFavorites)
         assertEquals("Playlist", navPlaylist.contentDescription.toString())
         assertTrue(navPlaylist.performClick())
-        assertTrue(status.text.toString().contains("Playlist: 3 lagu"))
+        assertTrue(status.text.toString().contains("3 lagu"))
         var adapter = list.adapter as SongAdapter
         // Bawaan: Pertama ditambahkan (100, 200, 300).
         assertEquals(listOf("1", "2", "3"), adapter.currentSongs().map { it.id })

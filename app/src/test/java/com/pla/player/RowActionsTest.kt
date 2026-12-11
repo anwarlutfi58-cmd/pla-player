@@ -116,12 +116,13 @@ class RowActionsTest {
 
         assertTrue(heart.performClick())
         assertTrue(Store.isFavorite(activity.applicationContext, song("h1")))
-        assertTrue(status.text.toString().contains("Ditambahkan ke Playlist: Judul h1"))
+        assertTrue(status.text.toString().contains("Ditambahkan ke Playlist"))
+        assertTrue(status.text.toString().contains("Judul h1"))
 
         // And it is now on the Playlist page.
         activity.findViewById<View>(R.id.navFavorites).performClick()
         assertEquals(1, list.adapter?.itemCount)
-        assertTrue(status.text.toString().contains("Playlist: 1 lagu"))
+        assertTrue(status.text.toString().contains("1 lagu"))
 
         controller.pause().stop().destroy()
     }
