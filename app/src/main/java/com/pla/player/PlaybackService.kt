@@ -62,7 +62,6 @@ class PlaybackService : MediaSessionService() {
                 onTransportAction(action)
             }
             mediaSession = MediaSession.Builder(this, forwarding)
-                )
                 .setCallback(object : MediaSession.Callback {
                     override fun onConnect(
                         session: MediaSession,
