@@ -10,6 +10,7 @@ import android.os.Bundle
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat as MediaNotificationCompat
+import androidx.media.session.MediaSessionCompat
 import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaNotification
@@ -106,21 +107,21 @@ class PlaMediaNotificationProvider(
             // Berikutnya yang hilang.
             .addAction(
                 actionFactory.createMediaAction(
-                    mediaSession, Player.COMMAND_SEEK_TO_PREVIOUS,
-                    "Sebelumnya", icon(R.drawable.ic_prev)
+                    mediaSession, icon(R.drawable.ic_prev),
+                    "Sebelumnya", Player.COMMAND_SEEK_TO_PREVIOUS
                 )
             )
             .addAction(
                 actionFactory.createMediaAction(
-                    mediaSession, Player.COMMAND_PLAY_PAUSE,
-                    if (playing) "Jeda" else "Putar",
-                    icon(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+                    mediaSession,
+                    icon(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
+                    if (playing) "Jeda" else "Putar", Player.COMMAND_PLAY_PAUSE
                 )
             )
             .addAction(
                 actionFactory.createMediaAction(
-                    mediaSession, Player.COMMAND_SEEK_TO_NEXT,
-                    "Berikutnya", icon(R.drawable.ic_next)
+                    mediaSession, icon(R.drawable.ic_next),
+                    "Berikutnya", Player.COMMAND_SEEK_TO_NEXT
                 )
             )
             .addAction(
@@ -131,7 +132,7 @@ class PlaMediaNotificationProvider(
             )
             .setStyle(
                 MediaNotificationCompat.MediaStyle()
-                    .setMediaSession(mediaSession.platformToken)
+                    .setMediaSession(MediaSessionCompat.Token.fromToken(mediaSession.platformToken))
                     .setShowActionsInCompactView(0, 1, 2)
             )
 
