@@ -46,7 +46,15 @@ class PlayerCoordinator(
     var controller: MediaController? = null
         private set
 
-    private var retriedSongId: String? = null
+    /**
+     * Penjaga lanjut-otomatis (lihat PlaybackGuard): setiap lagu yang
+     * mulai diputar adalah satu "sesi". Kejadian selesai/error hanya
+     * boleh memindahkan lagu SATU kali per sesi, dan pemulihan aliran
+     * lagu yang sama hanya dicoba satu kali per sesi.
+     */
+    private var playbackSession = 0L
+    private var endedHandledSession = -1L
+    private var recoveredSession = -1L
     private var pendingSong: Song? = null
     private var pendingLocalUri: String? = null
     private var serviceFailed = false
@@ -79,8 +87,15 @@ class PlayerCoordinator(
 
     private fun saveCurrentPosition() {
         val song = lastPlayedSong ?: return
-        val pos = activePlayer()?.currentPosition ?: return
-        if (pos > 0) Store.saveLastPosition(appContext, song.id, pos)
+        val player = activePlayer() ?: return
+        val pos = player.currentPosition
+        // Posisi terlalu dekat akhir tidak disimpan: memutar lagi lagu
+        // itu akan berakhir dalam beberapa detik lalu meloncat.
+        if (PlaybackGuard.shouldSavePosition(pos, player.duration)) {
+            Store.saveLastPosition(appContext, song.id, pos)
+        } else if (pos > 0) {
+            Store.clearLastPosition(appContext, song.id)
+        }
     }
 
     fun attach(controller: MediaController) {
@@ -140,12 +155,13 @@ class PlayerCoordinator(
         onPlayed(song, offline = true)
     }
 
-    private fun playSong(song: Song) {
+    private fun playSong(song: Song, recoverySeek: Long? = null) {
         if (lastPlayedSong != null && lastPlayedSong!!.id != song.id) saveCurrentPosition()
         when {
-            controller != null -> playVia(controller!!, song)
+            controller != null -> playVia(controller!!, song, recoverySeek)
             serviceFailed -> playVia(
-                FallbackPlayback.get(appContext).also { attachFallbackListener(it) }, song
+                FallbackPlayback.get(appContext).also { attachFallbackListener(it) },
+                song, recoverySeek
             )
             else -> {
                 pendingSong = song
@@ -168,7 +184,7 @@ class PlayerCoordinator(
             )
             .build()
 
-    private fun playVia(player: Player, song: Song) {
+    private fun playVia(player: Player, song: Song, recoverySeek: Long? = null) {
         onStatus("Memuat lagu: ${song.title}")
         scope.launch {
             try {
@@ -177,10 +193,12 @@ class PlayerCoordinator(
                 preparedForSongId = null
                 player.setMediaItem(mediaItemFor(song, url))
                 player.prepare()
-                resumePosition(song)?.let { player.seekTo(it) }
+                // Pemulihan aliran: lanjut dari posisi terputus, bukan
+                // dari awal / posisi tersimpan lama.
+                (recoverySeek ?: resumePosition(song))?.let { player.seekTo(it) }
                 applySpeedAndRepeat(player)
                 player.play()
-                onPlayed(song)
+                onPlayed(song, isRecovery = recoverySeek != null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -189,10 +207,10 @@ class PlayerCoordinator(
         }
     }
 
-    private fun resumePosition(song: Song): Long? {
-        val pos = Store.lastPosition(appContext, song.id)
-        return if (pos > 5_000L) pos else null
-    }
+    private fun resumePosition(song: Song): Long? =
+        PlaybackGuard.safeResumePosition(
+            Store.lastPosition(appContext, song.id), song.durationSeconds
+        )
 
     /** Kecepatan + mode ulang tersimpan diterapkan ke pemutar aktif. */
     fun applySpeedAndRepeat(player: Player? = activePlayer()) {
@@ -245,11 +263,26 @@ class PlayerCoordinator(
         }
     }
 
-    private fun onPlayed(song: Song, offline: Boolean = false) {
+    private fun onPlayed(
+        song: Song,
+        offline: Boolean = false,
+        isRecovery: Boolean = false
+    ) {
         lastPlayedSong = song
         playedIds.add(song.id)
         Store.addToHistory(appContext, song)
-        retriedSongId = null
+        // Sesi baru untuk lagu yang benar-benar mulai; pemulihan aliran
+        // lagu yang sama BUKAN sesi baru, supaya penjaga selesai/error
+        // tidak bisa berputar tanpa akhir (dulu tanda coba-lagi dihapus
+        // di sini, sehingga error berulang memuat ulang terus).
+        if (!isRecovery) {
+            playbackSession++
+        } else {
+            // Pemulihan jalan: kejadian selesai berikutnya adalah akhir
+            // lagu yang sungguhan dan boleh memajukan antrean (satu kali,
+            // karena recoveredSession tetap menandai sesi ini).
+            endedHandledSession = -1L
+        }
         onSongStarted(song)
         onStatus(
             if (offline) "Memutar offline: ${song.title}, oleh ${song.channel}"
@@ -307,10 +340,16 @@ class PlayerCoordinator(
                 // Lagu berjalan sudah berganti selagi menyelesaikan URL?
                 if (QueueManager.current?.id != current.id) return@launch
                 val p = activePlayer() ?: return@launch
-                // Buang item siap lama (selain yang sedang diputar).
-                while (p.mediaItemCount > 1) {
-                    p.removeMediaItem(p.mediaItemCount - 1)
-                }
+                // Pemutar harus benar-benar sedang memutar lagu ini;
+                // kalau tidak, jangan sentuh timeline-nya.
+                if (p.currentMediaItem?.mediaId != current.id) return@launch
+                // Bersihkan timeline TANPA menyentuh lagu berjalan.
+                // Kode lama membuang semua item selain satu dari ujung:
+                // sesudah perpindahan otomatis timeline berisi
+                // [lagu lama, lagu berjalan], sehingga yang terbuang
+                // justru lagu berjalan — lagu meloncat sesudah beberapa
+                // detik dan satu lagu terlewati (laporan Lutfi).
+                PlaybackGuard.pruneTimeline(p)
                 p.addMediaItem(mediaItemFor(next, url))
                 preparedNextSongId = next.id
                 preparedForSongId = current.id
@@ -421,7 +460,8 @@ class PlayerCoordinator(
         // tanpa menunggu penyelesaian URL dari jaringan.
         val player = activePlayer()
         val preparedId = preparedNextSongId
-        if (player != null && preparedId != null && player.mediaItemCount > 1 &&
+        if (player != null && preparedId != null &&
+            player.currentMediaItemIndex + 1 < player.mediaItemCount &&
             player.getMediaItemAt(player.currentMediaItemIndex + 1).mediaId == preparedId
         ) {
             saveCurrentPosition()
@@ -429,15 +469,21 @@ class PlayerCoordinator(
             player.play()
             return
         }
-        advance(manual = true)
+        advance(manual = true, reason = "tombol Berikutnya")
     }
 
     /**
      * Advance menurut mode lanjut (Campur/Channel/Acak) + mode ulang.
      * Dipakai tombol Berikutnya (manual) dan akhir lagu (otomatis)
-     * bila item siap tidak ada.
+     * bila item siap tidak ada. Alasan pindah dicatat di log supaya
+     * laporan lagu meloncat berikutnya membawa bukti.
      */
-    private fun advance(manual: Boolean) {
+    private fun advance(manual: Boolean, reason: String = "") {
+        Log.i(
+            PlayerConnection.TAG,
+            "Pindah lagu berikutnya (manual=$manual, alasan=$reason, " +
+                "lagu=${QueueManager.current?.title}, sesi=$playbackSession)"
+        )
         val queue = QueueManager.queue
         val cur = QueueManager.current
         if (queue.isEmpty() || cur == null) {
@@ -553,10 +599,42 @@ class PlayerCoordinator(
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_ENDED) {
-            QueueManager.current?.let { Store.clearLastPosition(appContext, it.id) }
             // Item siap membuat pemutar berpindah sendiri (tidak ENDED);
-            // ENDED berarti tidak ada item siap -> jalur lama.
-            if (preparedNextSongId == null) advance(manual = false)
+            // ENDED berarti tidak ada item siap. Penjaga: pindah hanya
+            // SATU kali per sesi dan hanya bila lagu benar-benar selesai.
+            // Berakhir jauh sebelum durasi = aliran terpotong, pulihkan
+            // lagu yang sama dulu — jangan langsung melewati lagu.
+            val player = activePlayer()
+            val position = player?.currentPosition ?: -1L
+            val duration = player?.duration ?: -1L
+            val decision = PlaybackGuard.endedDecision(
+                positionMs = position,
+                durationMs = duration,
+                alreadyHandled = endedHandledSession == playbackSession,
+                alreadyRecovered = recoveredSession == playbackSession
+            )
+            Log.i(
+                PlayerConnection.TAG,
+                "Lagu berakhir: posisi=$position durasi=$duration " +
+                    "keputusan=$decision sesi=$playbackSession " +
+                    "lagu=${QueueManager.current?.title}"
+            )
+            when (decision) {
+                PlaybackGuard.EndedDecision.IGNORE_DUPLICATE -> Unit
+                PlaybackGuard.EndedDecision.RECOVER_SAME -> {
+                    endedHandledSession = playbackSession
+                    handleStreamError(recoveryPositionMs = position)
+                }
+                PlaybackGuard.EndedDecision.ADVANCE -> {
+                    endedHandledSession = playbackSession
+                    QueueManager.current?.let {
+                        Store.clearLastPosition(appContext, it.id)
+                    }
+                    if (preparedNextSongId == null) {
+                        advance(manual = false, reason = "lagu selesai")
+                    }
+                }
+            }
         }
         if (playbackState == Player.STATE_BUFFERING) watchForLongBuffering()
         onPlaybackStateChanged()
@@ -587,13 +665,35 @@ class PlayerCoordinator(
         handleStreamError()
     }
 
-    private fun handleStreamError() {
+    /**
+     * Error aliran di tengah lagu: coba pulihkan LAGU YANG SAMA sekali
+     * dengan URL segar dari posisi terputus. Baru bila pemulihan pun
+     * gagal, pindah SATU lagu berikutnya — tidak beruntun melewati
+     * lagu-lagu lain (laporan Lutfi).
+     */
+    private fun handleStreamError(recoveryPositionMs: Long? = null) {
         val song = QueueManager.current
-        if (song != null && retriedSongId != song.id) {
-            retriedSongId = song.id
+        if (song != null && recoveredSession != playbackSession) {
+            recoveredSession = playbackSession
+            val position = recoveryPositionMs
+                ?: activePlayer()?.currentPosition?.takeIf { it > 0 }
+            Log.i(
+                PlayerConnection.TAG,
+                "Aliran terputus di posisi $position, memulihkan lagu " +
+                    "yang sama: ${song.title} (sesi=$playbackSession)"
+            )
             YoutubeRepository.clearCachedStream(song)
-            onStatus("Aliran lagu terputus, mencoba memuat ulang.")
-            playSong(song)
+            onStatus("Aliran lagu terputus, mencoba memuat ulang lagu yang sama.")
+            playSong(song, recoverySeek = position)
+        } else if (song != null && endedHandledSession != playbackSession) {
+            endedHandledSession = playbackSession
+            Log.i(
+                PlayerConnection.TAG,
+                "Pemulihan gagal untuk ${song.title}; pindah satu lagu " +
+                    "berikutnya (sesi=$playbackSession)"
+            )
+            onStatus("Lagu ini tidak bisa diputar. Lanjut ke lagu berikutnya.")
+            advance(manual = false, reason = "pemulihan aliran gagal")
         } else {
             onStatus("Gagal memutar lagu. Aliran mungkin sudah kedaluwarsa atau koneksi bermasalah.")
         }

@@ -45,7 +45,15 @@ class PlaybackService : MediaSessionService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     /** Notifikasi pernah tampil untuk pemutaran ini (untuk siklus hidup). */
     private var notificationShown = false
-    private val hideNotificationRunnable = Runnable { shutdownPlayback("selesai/berhenti") }
+    private val hideNotificationRunnable = Runnable {
+        // Periksa ulang sebelum membunuh: bila lagu baru/pemulihan
+        // aliran sudah jalan lagi dalam tenggang, jangan sentuh.
+        val player = exoPlayer
+        val stillPlaying = player != null && player.playWhenReady &&
+            (player.playbackState == Player.STATE_READY ||
+                player.playbackState == Player.STATE_BUFFERING)
+        if (!stillPlaying) shutdownPlayback("selesai/berhenti")
+    }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -62,6 +70,13 @@ class PlaybackService : MediaSessionService() {
                     /* handleAudioFocus = */ true
                 )
                 .setHandleAudioBecomingNoisy(true)
+                // Kunci HP -> lagu berhenti (laporan Lutfi 2026-12-11):
+                // tanpa wake mode, CPU/Wi-Fi tidur saat layar mati dan
+                // aliran streaming mati begitu buffer habis. WAKE_MODE_
+                // NETWORK membuat ExoPlayer memegang wake lock + Wi-Fi
+                // lock selama memutar/memuat (izin WAKE_LOCK sudah ada
+                // di manifest), seperti aplikasi musik profesional.
+                .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
             exoPlayer = player
             TransportBridge.audioSessionId = player.audioSessionId
@@ -202,7 +217,13 @@ class PlaybackService : MediaSessionService() {
                     mainHandler.removeCallbacks(hideNotificationRunnable)
                 }
                 Player.STATE_ENDED, Player.STATE_IDLE -> {
-                    if (notificationShown) {
+                    // IDLE dengan playWhenReady = sedang memuat/memulihkan
+                    // aliran, BUKAN berhenti: tenggang pencabutan tidak
+                    // boleh membunuh pemutaran yang sah (mis. pemulihan
+                    // URL segar yang butuh >8 detik saat layar terkunci).
+                    val recovering = playbackState == Player.STATE_IDLE &&
+                        exoPlayer?.playWhenReady == true
+                    if (notificationShown && !recovering) {
                         mainHandler.removeCallbacks(hideNotificationRunnable)
                         mainHandler.postDelayed(
                             hideNotificationRunnable, HIDE_GRACE_MS

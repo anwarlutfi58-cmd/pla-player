@@ -10,6 +10,7 @@ import androidx.media3.session.MediaController
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -263,6 +264,138 @@ class PlaybackConnectionTest {
         assertTrue("Notifikasi tidak hilang sendiri sesudah berhenti", notificationGone)
 
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            connectionHolder?.release()
+            connectionHolder = null
+        }
+    }
+
+    /**
+     * Dua laporan Lutfi 2026-12-11:
+     *  1. Kunci HP -> lagu berhenti: pemutar wajib WAKE_MODE_NETWORK
+     *     dan lagu tetap berbunyi sesudah layar dimatikan.
+     *  2. Lagu meloncat sesudah beberapa detik: membersihkan timeline
+     *     saat menyiapkan lagu berikutnya tidak boleh menghapus lagu
+     *     yang sedang diputar (keadaan [lagu lama, lagu berjalan]).
+     */
+    @Test
+    fun wakeModeNetworkAndPruneKeepsPlayingSongAndScreenOffKeepsPlaying() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val uri = Uri.parse("android.resource://${context.packageName}/${R.raw.tone}")
+
+        // (2) Timeline nyata: [tone-1, tone-2], pindah ke tone-2 lalu
+        // bersihkan seperti prepareNextItem — tone-2 harus tetap yang
+        // diputar, bukan terhapus (cacat lama menghapus item terakhir).
+        var pruneCurrentId: String? = null
+        var pruneCount = -1
+        var wakeMode = -1
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val exo = androidx.media3.exoplayer.ExoPlayer.Builder(context)
+                .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
+                .build()
+            wakeMode = exo.wakeMode
+            exo.setMediaItems(
+                listOf(
+                    MediaItem.Builder().setUri(uri).setMediaId("tone-1").build(),
+                    MediaItem.Builder().setUri(uri).setMediaId("tone-2").build()
+                )
+            )
+            exo.prepare()
+            exo.seekToNextMediaItem()
+            PlaybackGuard.pruneTimeline(exo)
+            pruneCurrentId = exo.currentMediaItem?.mediaId
+            pruneCount = exo.mediaItemCount
+            exo.release()
+        }
+        assertEquals(
+            "Membersihkan timeline menghapus lagu berjalan!",
+            "tone-2", pruneCurrentId
+        )
+        assertEquals("Timeline harus tinggal lagu berjalan", 1, pruneCount)
+        assertEquals(
+            "Wake mode harus NETWORK supaya kunci HP tidak menghentikan lagu",
+            androidx.media3.common.C.WAKE_MODE_NETWORK, wakeMode
+        )
+        // Pemutar cadangan aplikasi memakai wake mode yang sama.
+        var fallbackWakeMode = -1
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            fallbackWakeMode = FallbackPlayback.get(context).wakeMode
+        }
+        assertEquals(
+            androidx.media3.common.C.WAKE_MODE_NETWORK, fallbackWakeMode
+        )
+
+        // (1) Layar dimatikan saat lagu berbunyi: lagu harus tetap jalan.
+        val connected = CountDownLatch(1)
+        var controller: MediaController? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            connectionHolder = PlayerConnection(
+                context,
+                onConnected = { c ->
+                    controller = c
+                    connected.countDown()
+                },
+                onFailed = { }
+            )
+        }
+        assertTrue("Controller tidak terhubung", connected.await(60, TimeUnit.SECONDS))
+        val ctrl = controller!!
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            ctrl.setMediaItem(
+                MediaItem.Builder().setUri(uri).setMediaId("tone-lock").build()
+            )
+            ctrl.repeatMode = Player.REPEAT_MODE_ONE
+            ctrl.prepare()
+            ctrl.play()
+        }
+        val playDeadline = System.currentTimeMillis() + 30_000
+        var playing = false
+        while (System.currentTimeMillis() < playDeadline) {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                playing = ctrl.isPlaying
+            }
+            if (playing) break
+            Thread.sleep(250)
+        }
+        assertTrue("Lagu uji tidak mulai berbunyi", playing)
+
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String) {
+            try {
+                uiAutomation.executeShellCommand(command).close()
+            } catch (_: Exception) {
+            }
+        }
+        if (power.isInteractive) {
+            shell("input keyevent 26") // KEYCODE_POWER: matikan layar
+            val offDeadline = System.currentTimeMillis() + 10_000
+            while (power.isInteractive && System.currentTimeMillis() < offDeadline) {
+                Thread.sleep(250)
+            }
+        }
+        if (!power.isInteractive) {
+            // Layar benar-benar mati: beri waktu, lagu wajib tetap jalan.
+            Thread.sleep(3_000)
+            var playingScreenOff = false
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                playingScreenOff = ctrl.isPlaying
+            }
+            println("SCREEN_OFF_PLAYING=$playingScreenOff")
+            shell("input keyevent 26") // nyalakan lagi untuk tes berikutnya
+            Thread.sleep(1_000)
+            shell("input swipe 500 1500 500 500")
+            assertTrue(
+                "Lagu berhenti saat layar dimatikan/dikunci",
+                playingScreenOff
+            )
+        } else {
+            // Emulator menolak mematikan layar: wake mode di atas adalah
+            // bukti yang bisa diberikan di sini, dicatat apa adanya.
+            println("SCREEN_OFF_TIDAK_TERSEDIA_DI_EMULATOR")
+        }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            ctrl.repeatMode = Player.REPEAT_MODE_OFF
+            ctrl.stop()
             connectionHolder?.release()
             connectionHolder = null
         }

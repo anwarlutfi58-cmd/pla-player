@@ -34,6 +34,9 @@ object FallbackPlayback {
                 /* handleAudioFocus = */ true
             )
             .setHandleAudioBecomingNoisy(true)
+            // Sama seperti service utama: layar dikunci tidak boleh
+            // menghentikan lagu (wake lock + Wi-Fi lock saat memutar).
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         player = created
         return created
