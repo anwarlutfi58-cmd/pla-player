@@ -95,24 +95,24 @@ class PlaybackConnectionTest {
             playing || state == Player.STATE_READY
         )
 
-        // Notifikasi/Bluetooth: perintah transport lengkap teriklankan
-        // (Sebelumnya, Putar/Jeda, Berikutnya, Berhenti, geser posisi) —
-        // akar keluhan "tombol Berikutnya hilang di notifikasi".
-        var commands: androidx.media3.common.Player.Commands? = null
+        // Notifikasi/Bluetooth: pemutar pembungkus yang dipakai service
+        // SELALU mengiklankan perintah transport lengkap ke penyedia
+        // notifikasi Media3 (Sebelumnya, Putar/Jeda, Berikutnya,
+        // Berhenti, geser posisi) — akar keluhan "tombol Berikutnya
+        // hilang di notifikasi" adalah pemutar satu item yang tidak
+        // mengiklankan Berikutnya. (MediaController menyaring perintah
+        // itu dari tampilannya saat timeline satu item, jadi yang
+        // dibuktikan di sini adalah iklan pemutarnya langsung, plus
+        // lagu berikutnya yang kini disiapkan sebagai item kedua.)
+        var forwardingCommands: androidx.media3.common.Player.Commands? = null
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            commands = ctrl.availableCommands
+            val exo = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
+            val forwarding = TransportForwardingPlayer(exo) { }
+            forwardingCommands = forwarding.availableCommands
+            exo.release()
         }
-        val cmds = commands!!
-        // Perintah inti notifikasi/Bluetooth. (Varian *_MEDIA_ITEM
-        // disaring MediaController saat timeline satu item; tombol
-        // Berikutnya notifikasi memakai COMMAND_SEEK_TO_NEXT.)
-        for (cmd in listOf(
-            Player.COMMAND_PLAY_PAUSE,
-            Player.COMMAND_STOP,
-            Player.COMMAND_SEEK_TO_NEXT,
-            Player.COMMAND_SEEK_TO_PREVIOUS,
-            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM
-        )) {
+        val cmds = forwardingCommands!!
+        for (cmd in TransportBridge.REQUIRED_COMMANDS) {
             assertTrue("Perintah transport hilang: $cmd", cmds.contains(cmd))
         }
 
