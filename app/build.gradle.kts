@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Versi naik otomatis setiap rilis CI: workflow mengeset
+// PLA_VERSION_CODE = 10000 + nomor run dan PLA_VERSION_NAME = 1.1.<nomor run>,
+// sama seperti skema katalog PLA Store. Tanpa env (build lokal) dipakai
+// identitas pengembangan 1.3 (versionCode 4).
+val plaVersionCode = System.getenv("PLA_VERSION_CODE")?.toIntOrNull() ?: 4
+val plaVersionName = System.getenv("PLA_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.3"
+
 android {
     namespace = "com.pla.player"
     compileSdk = 34
@@ -11,8 +18,8 @@ android {
         applicationId = "com.pla.player"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = plaVersionCode
+        versionName = plaVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
