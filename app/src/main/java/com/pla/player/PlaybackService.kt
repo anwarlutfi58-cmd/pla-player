@@ -242,10 +242,16 @@ class PlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            PlaMediaNotificationProvider.ACTION_DISMISS ->
+            PlaMediaNotificationProvider.ACTION_DISMISS -> {
+                // Beri tahu koordinator: niat memutar mati, jangan
+                // hidupkan lagi lagu saat controller tersambung ulang.
+                TransportBridge.handler?.invoke(TransportBridge.Action.STOP)
                 shutdownPlayback("notifikasi digeser hilang")
-            PlaMediaNotificationProvider.ACTION_STOP ->
+            }
+            PlaMediaNotificationProvider.ACTION_STOP -> {
+                TransportBridge.handler?.invoke(TransportBridge.Action.STOP)
                 shutdownPlayback("tombol Berhenti di notifikasi")
+            }
             else -> return super.onStartCommand(intent, flags, startId)
         }
         return START_NOT_STICKY

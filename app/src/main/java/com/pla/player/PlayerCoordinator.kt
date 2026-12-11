@@ -107,6 +107,15 @@ class PlayerCoordinator(
     private var fallbackListenerAttached = false
     private var lastPlayedSong: Song? = null
 
+    /**
+     * Niat pengguna: lagu harus berbunyi. Bila service berhenti bersih
+     * lalu hidup lagi (controller tersambung ulang ke pemutar kosong),
+     * lagu terakhir diputar lagi — ketukan lagu tidak boleh hilang
+     * ditelan controller basi. Berhenti/digeser hilang mematikan niat
+     * ini (lihat PlaybackService yang memberi tahu lewat handler).
+     */
+    private var wantPlaying = false
+
     /** Ids already played from the current queue (repeat avoidance). */
     private val playedIds = mutableSetOf<String>()
     private var fetchingMore = false
@@ -170,6 +179,13 @@ class PlayerCoordinator(
             val uri = pendingLocalUri
             pendingLocalUri = null
             if (uri != null) playLocal(pending, uri) else playSong(pending)
+        } else if (wantPlaying && lastPlayedSong != null &&
+            controller.playbackState == Player.STATE_IDLE &&
+            controller.currentMediaItem?.mediaId != lastPlayedSong!!.id
+        ) {
+            // Service baru yang kosong sesudah berhenti bersih: putar
+            // lagi lagu yang memang diniatkan berbunyi.
+            playSong(lastPlayedSong!!)
         }
     }
 
@@ -198,6 +214,7 @@ class PlayerCoordinator(
 
     /** Putar berkas unduhan OFFLINE (tanpa jaringan). */
     fun playLocal(song: Song, localUri: String) {
+        wantPlaying = true
         if (lastPlayedSong != null && lastPlayedSong!!.id != song.id) saveCurrentPosition()
         val player = activePlayer()
         if (player == null && !serviceFailed) {
@@ -219,6 +236,7 @@ class PlayerCoordinator(
     }
 
     private fun playSong(song: Song, recoverySeek: Long? = null) {
+        wantPlaying = true
         if (lastPlayedSong != null && lastPlayedSong!!.id != song.id) saveCurrentPosition()
         when {
             controller != null -> playVia(controller!!, song, recoverySeek)
@@ -556,6 +574,7 @@ class PlayerCoordinator(
 
     /** Berhenti sungguhan (tombol Stop Bluetooth/notifikasi). */
     fun stopPlayback() {
+        wantPlaying = false
         saveCurrentPosition()
         activePlayer()?.stop()
         onStatus("Pemutaran dihentikan.")

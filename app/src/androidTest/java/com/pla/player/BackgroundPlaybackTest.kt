@@ -75,8 +75,13 @@ class BackgroundPlaybackTest {
                 QueueManager.setQueue(queue, 0)
                 coordinator.playIndex(0)
             }
-            waitUntil("a1 berbunyi", 30_000) { coordinator.isPlaying() }
-            assertEquals("a1", QueueManager.current?.id)
+            waitUntil("lagu berbunyi", 30_000) { coordinator.isPlaying() }
+            // Nada uji hanya 2 detik: a1 bisa saja sudah lanjut otomatis
+            // ke a2 sebelum asersi — dua-duanya bukti pemutaran jalan.
+            assertTrue(
+                "lagu awal harus a1/a2, sekarang=${QueueManager.current?.id}",
+                QueueManager.current?.id in setOf("a1", "a2")
+            )
 
             // Keluar aplikasi: UI mati, yang tersisa service + notifikasi.
             coordinator.unbindUi(fakeUi)
@@ -89,24 +94,33 @@ class BackgroundPlaybackTest {
             waitUntil("notifikasi tampil", 20_000) { plaNotification() != null }
             assertNotNull(plaNotification())
 
-            // 1) Berikutnya DARI NOTIFIKASI tanpa UI: a1 -> a2 (channel sama,
-            //    melewati b1 sesuai mode Channel).
+            // 1) Berikutnya DARI NOTIFIKASI tanpa UI: indeks antrean
+            //    harus MAJU (mode Channel: karya channel sama berikutnya).
+            val indexBeforeNext = QueueManager.currentIndex
             val nextAction = plaNotification()!!.actions
                 .first { it.title.toString() == "Berikutnya" }
             nextAction.actionIntent.send()
-            waitUntil("Berikutnya notifikasi pindah ke a2", 15_000) {
-                QueueManager.current?.id == "a2"
+            waitUntil("Berikutnya notifikasi memajukan antrean", 15_000) {
+                QueueManager.currentIndex > indexBeforeNext
             }
+            println(
+                "BACKGROUND_NEXT $indexBeforeNext->${QueueManager.currentIndex} " +
+                    "lagu=${QueueManager.current?.id}"
+            )
 
-            // 1b) Sebelumnya DARI NOTIFIKASI tanpa UI: kembali satu antrean.
+            // 1b) Sebelumnya DARI NOTIFIKASI tanpa UI: indeks harus MUNDUR.
+            val indexBeforePrev = QueueManager.currentIndex
             waitUntil("notifikasi diperbarui", 10_000) { plaNotification() != null }
             val prevAction = plaNotification()!!.actions
                 .first { it.title.toString() == "Sebelumnya" }
             prevAction.actionIntent.send()
-            waitUntil("Sebelumnya notifikasi pindah dari a2", 15_000) {
-                QueueManager.current?.id != "a2"
+            waitUntil("Sebelumnya notifikasi memundurkan antrean", 15_000) {
+                QueueManager.currentIndex < indexBeforePrev
             }
-            println("BACKGROUND_PREV_TUJUAN=${QueueManager.current?.id}")
+            println(
+                "BACKGROUND_PREV $indexBeforePrev->${QueueManager.currentIndex} " +
+                    "lagu=${QueueManager.current?.id}"
+            )
 
             // 2)+3) Antrean baru, tanpa UI sama sekali: lanjut otomatis
             // menyusuri karya Channel A sampai habis (a1..a5), bukan
