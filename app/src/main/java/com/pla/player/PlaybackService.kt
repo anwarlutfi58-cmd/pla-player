@@ -46,14 +46,15 @@ class PlaybackService : MediaSessionService() {
     /** Notifikasi pernah tampil untuk pemutaran ini (untuk siklus hidup). */
     private var notificationShown = false
     private var hidePostponements = 0
-    private val hideNotificationRunnable: Runnable = Runnable {
+    private val hideNotificationRunnable: Runnable = object : Runnable {
+        override fun run() {
         // Periksa ulang sebelum membunuh: bila lagu baru/pemulihan
         // aliran sudah jalan lagi dalam tenggang, jangan sentuh.
         val player = exoPlayer
         val stillPlaying = player != null && player.playWhenReady &&
             (player.playbackState == Player.STATE_READY ||
                 player.playbackState == Player.STATE_BUFFERING)
-        if (stillPlaying) return@Runnable
+        if (stillPlaying) return
         // Pengguna masih ingin lagu berbunyi dan koordinator sedang
         // mencari lagu lanjutan di latar: TUNDA pencabutan. Inilah
         // jalur mati-sendiri laporan Lutfi 2026-12-12 — lagu terakhir
@@ -69,10 +70,11 @@ class PlaybackService : MediaSessionService() {
                 "Pencabutan notifikasi ditunda: lagu lanjutan masih dicari " +
                     "($hidePostponements/$MAX_HIDE_POSTPONEMENTS)"
             )
-            mainHandler.postDelayed(hideNotificationRunnable, HIDE_GRACE_MS)
-            return@Runnable
+            mainHandler.postDelayed(this, HIDE_GRACE_MS)
+            return
         }
         shutdownPlayback("selesai/berhenti")
+        }
     }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
