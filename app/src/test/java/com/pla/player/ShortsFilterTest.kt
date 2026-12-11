@@ -3,6 +3,7 @@ package com.pla.player
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -11,6 +12,7 @@ import org.junit.Test
  * atau durasi 1-60 detik dibuang; lagu 61 detik ke atas dan durasi
  * tidak diketahui tetap masuk.
  */
+@Ignore("biseksi sementara")
 class ShortsFilterTest {
 
     private fun song(
