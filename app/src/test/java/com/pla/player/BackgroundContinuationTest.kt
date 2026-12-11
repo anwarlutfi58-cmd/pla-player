@@ -45,10 +45,10 @@ class BackgroundContinuationTest {
         QueueManager.setQueue(queue, 25)
         val dropped = QueueManager.prunePlayed(keepBefore = 10)
         assertEquals(15, dropped)
-        assertEquals(15, QueueManager.currentIndex)
+        assertEquals(10, QueueManager.currentIndex)
         assertEquals("s26", QueueManager.current?.id)
         // Tombol Sebelumnya masih punya jendela 10 lagu.
-        assertEquals(14, QueueManager.previousIndex())
+        assertEquals(9, QueueManager.previousIndex())
         // Lagu lama yang sudah terbuang boleh masuk lagi sebagai serupa.
         val start = QueueManager.appendSongs(listOf(song("s1"), song("baru")))
         assertTrue(start != -1)
