@@ -549,3 +549,91 @@ di komputer.
   perbaikan lagi (sudah ada 2 jalur: NewPipeExtractor + Invidious).
 - Instance Invidious publik bisa mati sewaktu-waktu; daftar instance ada
   di `InvidiousFallback.kt` dan mudah diganti.
+
+---
+
+## Ronde 2026-12-11 — Halaman pencarian, lagu serupa, notifikasi/Bluetooth, audit profesional (v1.2)
+
+**Build hijau:** run 48696099486 — SUCCESS (semua step hijau: unit test,
+emulator, APK release, verifikasi sidik jari sertifikat, publish Release).
+Artifact satu-satunya **PLA-Player 8.586.948 byte**, satu workflow,
+kunci PLA sama (menimpa langsung), versi **1.2** (versionCode 3).
+Pengerasan A10s dipertahankan (buffer adaptif, thumbnail kecil, cache
+berbatas, pencatat crash). Tes: 91 unit/Robolectric (3 live dilewati
+tanpa PLA_LIVE) + tes emulator MediaController.
+
+### Laporan pemakaian Lutfi — per poin
+1. **Pencarian halaman tersendiri seperti YouTube** (`SearchActivity`):
+   kolom cari Beranda membuka halaman pencarian; ketik satu kata ->
+   saran riwayat lokal seketika + saran online YouTube (suggestqueries,
+   debounce 300 ms, permintaan lama dibatalkan, online gagal = lokal
+   tetap tampil); ketuk saran langsung mencari; Beranda tidak
+   terpengaruh. Bukti live: saran "dangdut" -> dangdut koplo/lawas/
+   terbaru/dll; tes Robolectric klik saran + kolom Beranda membuka
+   halaman pencarian.
+2. **Hasil tidak berhenti di 20**: continuation InnerTube WEB
+   (token hanya dari continuationItemRenderer — token chip filter
+   terbukti menghasilkan 0 hasil), gulir ke bawah memuat lanjutan
+   dengan baris "Memuat lagi...", anti-duplikat, anti muat-ganda.
+   Bukti live "Simpati musik": halaman 1 = 18 hasil -> +19 (37) ->
+   +20 (57) -> +19 (76). Sumber cadangan tanpa continuation
+   mengembalikan token null (jujur, tidak ada muat lanjutan pura-pura).
+3. **Lagu selanjutnya lebih cepat**: akar jeda = pemutar satu item,
+   URL lagu berikut baru diselesaikan sesudah lagu habis. Sekarang
+   lagu berikutnya (termasuk terkait Campur/karya channel yang dicari
+   SEBELUM antrean habis) disiapkan sebagai media item kedua siap
+   putar; perpindahan otomatis & tombol Berikutnya melompat ke item
+   siap tanpa menunggu jaringan. Angka jeda sebelum/sesudah tidak
+   dikarang — dibuktikan mekanismenya + tes emulator.
+4. **Pemutar besar + lagu serupa**: di bawah kontrol tampil daftar
+   lagu serupa (terkait judul/genre + channel sama, diselang-seling,
+   maks 30), ketuk langsung memutar dan antrean mengikuti daftar itu;
+   gagal memuat = status jujur.
+5. **Notifikasi tombol Berikutnya hilang**: akar sama (satu item ->
+   Berikutnya tidak diiklankan). `TransportForwardingPlayer` selalu
+   mengiklankan Sebelumnya/Putar-Jeda/Berikutnya/Berhenti/Geser ke
+   penyedia notifikasi + item berikutnya siap di timeline. Tes
+   emulator membuktikan iklan perintah lengkap, seekToNext sampai ke
+   handler antrean, dan stop menghentikan sungguhan (IDLE).
+6. **Bluetooth**: perintah AVRCP lengkap diiklankan (Putar, Jeda,
+   Berhenti, Sebelumnya, Berikutnya, geser); tanpa UI hidup service
+   memajukan antrean sendiri. Bukti fisik headset tetap di Lutfi.
+
+### Audit profesional — ditemukan belum profesional -> dituntaskan
+- Mode ulang Mati/Ulang Semua/Ulang Satu (tombol berlabel, tersimpan).
+- Halaman Antrean (lihat, lompat, hapus) + menu "Putar Berikutnya" &
+  "Tambah ke Antrean" di semua baris lagu.
+- Timer tidur 5-60 menit (daftar vertikal, jeda halus + status).
+- Kecepatan putar 0,5x-2x (daftar vertikal, tersimpan) + tombol
+  Equalizer sistem (jujur bila perangkat tidak menyediakan).
+- Halaman Unduhan: unduhan tercatat, putar OFFLINE dari berkas,
+  hapus unduhan (berkas + catatan); navigasi bawah kini Beranda/
+  Riwayat/Playlist/Unduhan/Pengaturan.
+- Audio focus (mengecil/jeda saat telepon/aplikasi lain) +
+  cabut headset/Bluetooth putus = jeda (handleAudioBecomingNoisy) —
+  sudah ada di ExoPlayer, diverifikasi tetap terpasang di kedua
+  pemutar; tombol media headset lewat MediaSession.
+- Filter pencarian Semua/Lagu/Channel (daftar vertikal).
+- Playlist lebih dari satu: buat bernama, ganti nama, hapus, simpan
+  ke playlist pilihan; playlist lama bermigrasi jadi "Playlist Saya"
+  (tidak ada yang hilang, kunci lama dicerminkan dari playlist pertama).
+- Keadaan kosong/gagal rapi berbahasa Indonesia + jalan keluar di
+  Beranda/Riwayat/Playlist/Antrean/Unduhan/Pencarian/Sedang Diputar.
+- Geser posisi terbaca manusiawi ("Posisi lagu: 3 menit 25 detik
+  dari 4 menit 21 detik").
+
+### Ditunda (alasan jujur)
+- Preferensi tombol notifikasi eksplisit Media3
+  (`setMediaButtonPreferences`) tidak ada di Media3 1.4.1 dan versi
+  lebih baru menuntut compileSdk lebih tinggi; tombol notifikasi
+  kini dari perintah yang diiklankan + item siap — bukti akhirnya
+  tetap mata/tangan Lutfi di HP.
+- Equalizer bawaan sendiri (bukan sistem) tidak dibuat: equalizer
+  sistem Android adalah jalur standar dan ringan untuk A10s.
+
+### Masih butuh uji HP Lutfi
+Tampilan halaman pencarian + saran saat mengetik, gulir hasil
+lanjutan, kecepatan lagu berikutnya, daftar lagu serupa, tombol
+Berikutnya di notifikasi, headset Bluetooth (putar/jeda/stop/
+sebelumnya/berikutnya), equalizer di HP-nya, dan putar offline
+unduhan.
