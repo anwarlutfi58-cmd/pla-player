@@ -70,6 +70,28 @@ object QueueManager {
     }
 
     /**
+     * Buang lagu yang sudah jauh terlewati di depan antrean, sisakan
+     * [keepBefore] lagu sebelum lagu berjalan (untuk tombol
+     * Sebelumnya). Tanpa ini antrean tumbuh tanpa batas selama
+     * pemutaran latar berjam-jam dan [appendSongs] menolak semua lagu
+     * serupa karena id-nya sudah pernah ada di antrean — antrean
+     * akhirnya habis diam-diam dan pemutaran mati sendiri sesudah
+     * beberapa lagu (laporan Lutfi 2026-12-12). Mengembalikan jumlah
+     * lagu yang dibuang.
+     */
+    fun prunePlayed(keepBefore: Int = 10): Int {
+        if (currentIndex <= keepBefore) return 0
+        val drop = currentIndex - keepBefore
+        queue = queue.drop(drop)
+        currentIndex -= drop
+        return drop
+    }
+
+    /** Sisa lagu sesudah lagu berjalan di antrean. */
+    fun remainingAfterCurrent(): Int =
+        if (currentIndex < 0) 0 else (queue.size - 1 - currentIndex).coerceAtLeast(0)
+
+    /**
      * "Putar Berikutnya": lagu disisipkan tepat sesudah lagu berjalan.
      * Bila lagu sudah ada di antrean, ia DIPINDAH ke posisi itu (bukan
      * diduplikasi). Mengembalikan indeks barunya.

@@ -144,6 +144,8 @@ object InnerTubeClient {
     }
 
     private fun parseVideoItem(vr: JSONObject): Song? {
+        // Shorts jangan masuk (Lutfi): penanda eksplisit di data mentah.
+        if (ShortsFilter.hasExplicitShortsMarker(vr.toString())) return null
         return try {
             val id = vr.getString("videoId")
             val title = vr.getJSONObject("title").getJSONArray("runs").getJSONObject(0).getString("text")
@@ -338,7 +340,9 @@ object InnerTubeClient {
 
     private fun parseLockup(r: JSONObject): Song? {
         return try {
+            // LOCKUP_CONTENT_TYPE_SHORTS dan kawan-kawannya ditolak di sini.
             if (r.optString("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return null
+            if (ShortsFilter.hasExplicitShortsMarker(r.toString())) return null
             val id = r.getString("contentId")
             val meta = r.getJSONObject("metadata").getJSONObject("lockupMetadataViewModel")
             val title = meta.getJSONObject("title").optString("content")
@@ -392,6 +396,7 @@ object InnerTubeClient {
     }
 
     private fun parseCompact(r: JSONObject): Song? {
+        if (ShortsFilter.hasExplicitShortsMarker(r.toString())) return null
         return try {
             val id = r.getString("videoId")
             val title = r.getJSONObject("title").optString("simpleText")

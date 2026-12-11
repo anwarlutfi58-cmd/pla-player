@@ -14,25 +14,33 @@
         android:textSize="24sp"
         android:textStyle="bold" />
 
-    <LinearLayout
+    <!-- Kolom pencarian dengan tombol Cari DI DALAM ujung kolomnya,
+         seperti aplikasi musik profesional (permintaan Lutfi
+         2026-12-12), bukan tombol terpisah di sebelah luar kolom.
+         Urutan jelajah pembaca layar: kolom dulu, lalu tombol Cari
+         di dalamnya. -->
+    <FrameLayout
+        android:id="@+id/searchBox"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp">
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:background="#272727">
 
         <EditText
             android:id="@+id/searchInput"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:background="#272727"
+            android:background="@android:color/transparent"
             android:contentDescription="Kolom pencarian lagu"
             android:hint="@string/search_hint"
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:minHeight="48dp"
-            android:padding="12dp"
+            android:paddingStart="12dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="96dp"
+            android:paddingBottom="12dp"
             android:textColor="#FFFFFF"
             android:textColorHint="#AAAAAA" />
 
@@ -40,13 +48,15 @@
             android:id="@+id/searchButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="4dp"
+            android:accessibilityTraversalAfter="@id/searchInput"
             android:backgroundTint="#FF0000"
-            android:contentDescription="Tombol cari lagu"
+            android:contentDescription="Cari"
             android:minHeight="48dp"
             android:text="@string/search_button"
             android:textColor="#FFFFFF" />
-    </LinearLayout>
+    </FrameLayout>
 
     <Button
         android:id="@+id/filterButton"

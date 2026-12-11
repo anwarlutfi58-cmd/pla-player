@@ -23,6 +23,22 @@ object TransportBridge {
     @Volatile
     var handler: ((Action) -> Unit)? = null
 
+    /**
+     * Niat pengguna: lagu harus terus berbunyi di latar. Koordinator
+     * menyalakannya saat memutar dan mematikannya hanya saat pengguna
+     * menekan Berhenti / menggeser notifikasi / antrean+serupa benar-
+     * benar habis. Service TIDAK BOLEH mencabut notifikasi selama ini
+     * menyala hanya karena lagu sesaat berakhir/buffering (laporan
+     * Lutfi 2026-12-12: mati sendiri sesudah beberapa lagu di latar,
+     * notifikasi ikut hilang).
+     */
+    @Volatile
+    var playbackWanted: Boolean = false
+
+    /** Koordinator sedang mencari lagu lanjutan (serupa/channel). */
+    @Volatile
+    var continuationPending: Boolean = false
+
     /** Sesi audio pemutar service, untuk membuka equalizer sistem. */
     @Volatile
     var audioSessionId: Int = 0

@@ -156,4 +156,88 @@ class BackgroundPlaybackTest {
             }
         }
     }
+
+    /**
+     * Laporan Lutfi 2026-12-12: aplikasi dihapus dari daftar aplikasi
+     * terakhir, lagu tetap berputar beberapa lagu lalu mati sendiri
+     * dan notifikasi ikut hilang. Bukti: sesudah task dihapus,
+     * pemutaran menyusuri beberapa lagu di latar DAN notifikasi
+     * pemutar tetap aktif selama lagu berputar.
+     */
+    @Test
+    fun taskRemovedKeepsPlayingAndNotificationAlive() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        try {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(
+                    context.packageName, android.Manifest.permission.POST_NOTIFICATIONS
+                )
+        } catch (_: Exception) {
+        }
+        val toneUri = "android.resource://${context.packageName}/${R.raw.tone}"
+        PlayerCoordinator.streamResolverOverride = { toneUri }
+        try {
+            Store.setNextMode(context, NextMode.MIX)
+            Store.setRepeatMode(context, RepeatMode.OFF)
+            // Buka aplikasi dulu supaya ada task nyata di recents
+            // yang bisa dihapus seperti yang dilakukan Lutfi.
+            val launch = android.content.Intent(context, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launch)
+            Thread.sleep(2_000)
+            val coordinator = PlayerCoordinator.get(context)
+            val queue = (1..8).map { song("t$it", "Channel T") }
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                QueueManager.setQueue(queue, 0)
+                coordinator.playIndex(0)
+            }
+            waitUntil("lagu berbunyi", 30_000) { coordinator.isPlaying() }
+
+            // Hapus aplikasi dari daftar aplikasi terakhir (recents),
+            // persis yang dilakukan Lutfi. Ini memicu onTaskRemoved.
+            val am = context.getSystemService(android.app.ActivityManager::class.java)
+            val taskId = am.appTasks.firstOrNull()?.taskInfo?.taskId
+            println("TASK_REMOVED taskId=$taskId lagu=${QueueManager.current?.id}")
+            if (taskId != null) {
+                InstrumentationRegistry.getInstrumentation().uiAutomation
+                    .executeShellCommand("am task remove $taskId")
+                    .close()
+            }
+
+            val notifManager = context.getSystemService(NotificationManager::class.java)
+            fun plaNotification(): Notification? =
+                notifManager.activeNotifications
+                    .firstOrNull { it.id == PlaMediaNotificationProvider.NOTIFICATION_ID }
+                    ?.notification
+
+            // Beberapa lagu harus berjalan sesudah task dihapus, dan
+            // notifikasi tidak boleh hilang selama lagu berputar.
+            val visited = linkedSetOf<String>()
+            val deadline = System.currentTimeMillis() + 60_000
+            var notificationSeenWhilePlaying = false
+            while (System.currentTimeMillis() < deadline) {
+                QueueManager.current?.id?.let { visited.add(it) }
+                if (coordinator.isPlaying() && plaNotification() != null) {
+                    notificationSeenWhilePlaying = true
+                }
+                if (visited.size >= 4) break
+                Thread.sleep(200)
+            }
+            println("TASK_REMOVED_VISITED=$visited notif=$notificationSeenWhilePlaying")
+            assertTrue(
+                "Sesudah task dihapus lagu harus lanjut beberapa lagu, visited=$visited",
+                visited.size >= 4
+            )
+            assertTrue(
+                "Notifikasi pemutar harus tetap aktif selama lagu berputar di latar",
+                notificationSeenWhilePlaying
+            )
+            assertTrue("Lagu harus masih berputar", coordinator.isPlaying())
+        } finally {
+            PlayerCoordinator.streamResolverOverride = null
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                PlayerCoordinator.get(context).stopPlayback()
+            }
+        }
+    }
 }

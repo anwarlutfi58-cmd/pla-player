@@ -32,6 +32,9 @@ object Store {
     private const val KEY_PLAYLISTS = "playlists_v2"
     private const val KEY_ACTIVE_PLAYLIST = "active_playlist_id"
     private const val KEY_DOWNLOADS = "downloads"
+    private const val KEY_QUEUE_STATE = "queue_state"
+    private const val KEY_QUEUE_INDEX = "queue_state_index"
+    private const val KEY_WANT_PLAYING = "want_playing"
     private const val MAX_HISTORY = 50
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -648,4 +651,35 @@ object Store {
     fun clearSearchHistory(ctx: Context) {
         writeSearchHistory(ctx, emptyList())
     }
+
+    /**
+     * Keadaan antrean terakhir + niat memutar, disimpan supaya
+     * pemutaran latar bisa HIDUP LAGI bila proses aplikasi dibunuh
+     * sistem/HP sesudah aplikasi dihapus dari daftar aplikasi
+     * terakhir (laporan Lutfi 2026-12-12: lagu mati sendiri sesudah
+     * beberapa lagu di latar, notifikasi ikut hilang). Tanpa ini,
+     * service yang hidup lagi tidak tahu lagu apa yang harus jalan.
+     * Yang disimpan dibatasi di sekitar lagu berjalan.
+     */
+    @Synchronized
+    fun savePlaybackState(ctx: Context, songs: List<Song>, index: Int, wantPlaying: Boolean) {
+        val from = (index - 10).coerceAtLeast(0)
+        val window = songs.drop(from).take(61)
+        writeList(ctx, KEY_QUEUE_STATE, window)
+        prefs(ctx).edit()
+            .putInt(KEY_QUEUE_INDEX, (index - from).coerceAtLeast(0))
+            .putBoolean(KEY_WANT_PLAYING, wantPlaying)
+            .apply()
+    }
+
+    /** Antrean tersimpan + indeks lagu berjalan; kosong bila belum ada. */
+    fun playbackQueue(ctx: Context): Pair<List<Song>, Int> {
+        val songs = readList(ctx, KEY_QUEUE_STATE)
+        val index = prefs(ctx).getInt(KEY_QUEUE_INDEX, -1)
+        return songs to if (index in songs.indices) index else -1
+    }
+
+    /** Pengguna terakhir memang ingin lagu berbunyi (bukan berhenti). */
+    fun playbackWantPlaying(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_WANT_PLAYING, false)
 }

@@ -45,6 +45,7 @@ class PlaybackService : MediaSessionService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     /** Notifikasi pernah tampil untuk pemutaran ini (untuk siklus hidup). */
     private var notificationShown = false
+    private var hidePostponements = 0
     private val hideNotificationRunnable = Runnable {
         // Periksa ulang sebelum membunuh: bila lagu baru/pemulihan
         // aliran sudah jalan lagi dalam tenggang, jangan sentuh.
@@ -52,7 +53,26 @@ class PlaybackService : MediaSessionService() {
         val stillPlaying = player != null && player.playWhenReady &&
             (player.playbackState == Player.STATE_READY ||
                 player.playbackState == Player.STATE_BUFFERING)
-        if (!stillPlaying) shutdownPlayback("selesai/berhenti")
+        if (stillPlaying) return@Runnable
+        // Pengguna masih ingin lagu berbunyi dan koordinator sedang
+        // mencari lagu lanjutan di latar: TUNDA pencabutan. Inilah
+        // jalur mati-sendiri laporan Lutfi 2026-12-12 — lagu terakhir
+        // antrean selesai, pencarian serupa butuh >8 detik, tenggang
+        // membunuh service + notifikasi padahal daftar belum habis.
+        if (TransportBridge.playbackWanted &&
+            TransportBridge.continuationPending &&
+            hidePostponements < MAX_HIDE_POSTPONEMENTS
+        ) {
+            hidePostponements++
+            Log.i(
+                PlayerConnection.TAG,
+                "Pencabutan notifikasi ditunda: lagu lanjutan masih dicari " +
+                    "($hidePostponements/$MAX_HIDE_POSTPONEMENTS)"
+            )
+            mainHandler.postDelayed(hideNotificationRunnable, HIDE_GRACE_MS)
+            return@Runnable
+        }
+        shutdownPlayback("selesai/berhenti")
     }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -118,6 +138,12 @@ class PlaybackService : MediaSessionService() {
                 })
                 .build()
             Log.i(PlayerConnection.TAG, "PlaybackService siap (player + session dibuat).")
+            // Proses sempat dibunuh sistem/HP (mis. sesudah aplikasi
+            // dihapus dari aplikasi terakhir) lalu service hidup lagi:
+            // lanjutkan antrean tersimpan bila pengguna memang sedang
+            // memutar. Membuka aplikasi biasa tidak memutar sendiri
+            // karena niat tersimpan mati sesudah Berhenti/jeda/selesai.
+            PlayerCoordinator.get(this).resumePersistedIfWanted()
         } catch (t: Throwable) {
             // Throwable, bukan hanya Exception: di HP RAM kecil
             // OutOfMemoryError saat membuat player tidak boleh jadi
@@ -194,7 +220,11 @@ class PlaybackService : MediaSessionService() {
                 player.play()
                 Store.addToHistory(this@PlaybackService, song)
             } catch (e: Exception) {
+                // Satu lagu gagal dimuat tidak boleh mematikan latar:
+                // coba lagu berikutnya di antrean.
                 Log.e(PlayerConnection.TAG, "Service gagal memajukan lagu: ${e.message}")
+                val next = QueueManager.nextIndex()
+                if (next != -1) servicePlayIndex(next)
             }
         }
     }
@@ -214,6 +244,7 @@ class PlaybackService : MediaSessionService() {
             when (playbackState) {
                 Player.STATE_READY, Player.STATE_BUFFERING -> {
                     notificationShown = true
+                    hidePostponements = 0
                     mainHandler.removeCallbacks(hideNotificationRunnable)
                 }
                 Player.STATE_ENDED, Player.STATE_IDLE -> {
@@ -276,16 +307,36 @@ class PlaybackService : MediaSessionService() {
         mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // Menghapus aplikasi dari daftar aplikasi terakhir BUKAN
+        // perintah berhenti (pertanyaan Lutfi 2026-12-12): selama
+        // lagu berputar/memuat, service foreground + notifikasi tetap
+        // hidup dan pemutaran menyusuri antrean di latar, seperti
+        // YouTube. Berhenti hanya lewat tombol Berhenti, menggeser
+        // notifikasi saat jeda, atau antrean+serupa benar-benar habis.
         val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
-            stopSelf()
+        val playing = player != null && player.playWhenReady &&
+            player.mediaItemCount > 0
+        Log.i(
+            PlayerConnection.TAG,
+            "Aplikasi dihapus dari aplikasi terakhir; pemutaran " +
+                if (playing) "LANJUT di latar." else "tidak berjalan, service berhenti."
+        )
+        if (playing) {
+            // Pastikan logika antrean hidup seumur proses, tidak
+            // bergantung activity yang baru saja dihapus.
+            PlayerCoordinator.get(this)
+            return
         }
+        stopSelf()
         super.onTaskRemoved(rootIntent)
     }
 
     companion object {
         /** Tenggang sebelum notifikasi hilang sendiri sesudah lagu selesai. */
         const val HIDE_GRACE_MS = 8_000L
+
+        /** Penundaan tenggang selagi lagu lanjutan dicari (maks ±48 dtk). */
+        const val MAX_HIDE_POSTPONEMENTS = 6
     }
 
     override fun onDestroy() {

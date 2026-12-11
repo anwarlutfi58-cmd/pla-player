@@ -153,4 +153,25 @@ class LiveNetworkProofTest {
             similar.none { it.id == melati.id })
         println("LIVE_SIMILAR_PROOF=PASS")
     }
+
+    /**
+     * Bukti live saringan Shorts (Lutfi 2026-12-12): pencarian yang
+     * biasanya memunculkan video pendek tidak boleh mengembalikan
+     * Shorts, sementara lagu biasa tetap masuk.
+     */
+    @Test
+    fun liveSearchFiltersShorts() {
+        assumeTrue("PLA_LIVE != 1 — live proof dilewati", System.getenv("PLA_LIVE") == "1")
+        val results = YoutubeRepository.search("dangdut koplo terbaru")
+        println("LIVE_SHORTS_FILTER=${results.size}")
+        results.take(5).forEach {
+            println("LIVE_SHORTS_ITEM=${it.title} | ${it.channel} | ${it.durationSeconds}dtk")
+        }
+        assertTrue("Hasil pencarian kosong", results.isNotEmpty())
+        assertTrue(
+            "Tidak boleh ada Shorts/video <=60 detik di hasil",
+            results.none { ShortsFilter.isShort(it) }
+        )
+        println("LIVE_SHORTS_PROOF=PASS")
+    }
 }

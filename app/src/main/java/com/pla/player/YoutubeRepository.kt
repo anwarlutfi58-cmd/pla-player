@@ -54,8 +54,11 @@ object YoutubeRepository {
                 "Invidious" to { InvidiousFallback.search(query) }
             )
         )
-        Log.i(TAG, "search '$query' OK via $source: ${results.size} results, first='${results.firstOrNull()?.title}'")
-        return results
+        // Shorts/video pendek jangan masuk (Lutfi 2026-12-12).
+        val filtered = ShortsFilter.filter(results)
+        Log.i(TAG, "search '$query' OK via $source: ${filtered.size} results " +
+            "(${results.size - filtered.size} Shorts disaring), first='${filtered.firstOrNull()?.title}'")
+        return filtered
     }
 
     /**
@@ -114,7 +117,8 @@ object YoutubeRepository {
                     Log.i(TAG, "channelSongs browse '${channel.name}': ${videos.size}")
                     // Browse items may lack the channel name (lockup rows);
                     // fill it in so mode Channel keeps working there.
-                    return videos.map { if (it.channel.isBlank()) it.copy(channel = channel.name) else it }
+                    return ShortsFilter.filter(videos)
+                        .map { if (it.channel.isBlank()) it.copy(channel = channel.name) else it }
                 }
             } catch (e: Exception) {
                 Log.i(TAG, "channelVideos gagal untuk '${channel.name}': ${e.message}")
@@ -166,7 +170,8 @@ object YoutubeRepository {
      */
     fun searchFirstPage(query: String): SearchPage {
         try {
-            val (raw, token) = InnerTubeClient.searchWebPage(query)
+            val (rawUnfiltered, token) = InnerTubeClient.searchWebPage(query)
+            val raw = ShortsFilter.filter(rawUnfiltered)
             if (raw.isNotEmpty()) {
                 val ranked = SearchRanker.rank(raw, query)
                 val channels = try {
@@ -199,7 +204,8 @@ object YoutubeRepository {
 
     /** Halaman lanjutan; token berikutnya null bila hasil sudah habis. */
     fun searchNextPage(token: String): Pair<List<Song>, String?> {
-        val (songs, nextToken) = InnerTubeClient.searchWebContinuation(token)
+        val (rawSongs, nextToken) = InnerTubeClient.searchWebContinuation(token)
+        val songs = ShortsFilter.filter(rawSongs)
         Log.i(TAG, "searchNextPage: +${songs.size} lagu, tokenBerikut=${nextToken != null}")
         return songs to nextToken
     }
@@ -237,7 +243,7 @@ object YoutubeRepository {
         channelThread.start()
         relatedThread.join()
         channelThread.join()
-        val merged = SimilarSongs.merge(song, related, sameChannel)
+        val merged = ShortsFilter.filter(SimilarSongs.merge(song, related, sameChannel))
         val lastError = relatedError ?: channelError
         if (merged.isEmpty() && lastError != null) throw lastError
         Log.i(TAG, "similar '${song.title}': terkait=${related.size}, channel=${sameChannel.size}, gabung=${merged.size}")
@@ -258,8 +264,10 @@ object YoutubeRepository {
                 }
             )
         )
-        Log.i(TAG, "related '${song.title}' OK via $source: ${results.size}")
-        return results
+        val filtered = ShortsFilter.filter(results)
+        Log.i(TAG, "related '${song.title}' OK via $source: ${filtered.size} " +
+            "(${results.size - filtered.size} Shorts disaring)")
+        return filtered
     }
 
     private fun searchViaExtractor(query: String): List<Song> {
