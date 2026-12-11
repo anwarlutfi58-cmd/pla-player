@@ -1,6 +1,8 @@
 package com.pla.player
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.MediaItem
@@ -84,6 +86,25 @@ class PlayerCoordinator(
     var controller: MediaController? = null
         private set
 
+    /**
+     * MediaController (dan ExoPlayer fallback) HANYA boleh disentuh dari
+     * thread utama; pemanggilan dari thread lain melempar
+     * IllegalStateException "MediaController method is called from a
+     * wrong thread" (bukti run 48). Perintah transport bisa datang dari
+     * mana saja (notifikasi, Bluetooth, service, UI), jadi semua pintu
+     * masuk publik koordinator dialihkan ke thread utama di sini.
+     */
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block()
+        else mainHandler.post(block)
+    }
+
+    /** Keadaan putar terakhir yang diketahui; aman dibaca thread mana pun. */
+    @Volatile
+    private var lastKnownPlaying = false
+
     /** Koneksi ke PlaybackService milik koordinator sendiri (singleton),
      *  tidak dilepas saat activity hancur. */
     private var connection: PlayerConnection? = null
@@ -151,7 +172,9 @@ class PlayerCoordinator(
      * Pastikan koordinator punya koneksi controller sendiri ke service.
      * Dipanggil singleton; aman dipanggil berulang.
      */
-    fun ensureConnection() {
+    fun ensureConnection() = onMain { ensureConnectionOnMain() }
+
+    private fun ensureConnectionOnMain() {
         if (connection != null) {
             connection?.reconnect()
             return
@@ -163,7 +186,9 @@ class PlayerCoordinator(
         )
     }
 
-    fun attach(controller: MediaController) {
+    fun attach(controller: MediaController) = onMain { attachOnMain(controller) }
+
+    private fun attachOnMain(controller: MediaController) {
         if (this.controller === controller) {
             applySpeedAndRepeat(controller)
             return
@@ -203,17 +228,23 @@ class PlayerCoordinator(
         }
     }
 
-    fun playIndex(index: Int) {
+    fun playIndex(index: Int) = onMain { playIndexOnMain(index) }
+
+    private fun playIndexOnMain(index: Int) {
         val song = QueueManager.select(index) ?: return
         playSong(song)
     }
 
-    fun playCurrent() {
+    fun playCurrent() = onMain { playCurrentOnMain() }
+
+    private fun playCurrentOnMain() {
         QueueManager.current?.let { playSong(it) }
     }
 
     /** Putar berkas unduhan OFFLINE (tanpa jaringan). */
-    fun playLocal(song: Song, localUri: String) {
+    fun playLocal(song: Song, localUri: String) = onMain { playLocalOnMain(song, localUri) }
+
+    private fun playLocalOnMain(song: Song, localUri: String) {
         wantPlaying = true
         if (lastPlayedSong != null && lastPlayedSong!!.id != song.id) saveCurrentPosition()
         val player = activePlayer()
@@ -550,17 +581,32 @@ class PlayerCoordinator(
 
     private fun activePlayer(): Player? = controller ?: FallbackPlayback.peek()
 
-    fun isPlaying(): Boolean = activePlayer()?.isPlaying == true
+    fun isPlaying(): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper()) return lastKnownPlaying
+        val playing = activePlayer()?.isPlaying == true
+        lastKnownPlaying = playing
+        return playing
+    }
 
-    fun currentPositionMs(): Long = activePlayer()?.currentPosition ?: 0L
+    fun currentPositionMs(): Long =
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            activePlayer()?.currentPosition ?: 0L
+        } else 0L
 
-    fun durationMs(): Long = activePlayer()?.duration ?: 0L
+    fun durationMs(): Long =
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            activePlayer()?.duration ?: 0L
+        } else 0L
 
-    fun seekTo(positionMs: Long) {
+    fun seekTo(positionMs: Long) = onMain { seekToOnMain(positionMs) }
+
+    private fun seekToOnMain(positionMs: Long) {
         activePlayer()?.seekTo(positionMs)
     }
 
-    fun togglePlayPause() {
+    fun togglePlayPause() = onMain { togglePlayPauseOnMain() }
+
+    private fun togglePlayPauseOnMain() {
         val player = activePlayer() ?: run {
             QueueManager.current?.let { playSong(it) }
             return
@@ -573,15 +619,20 @@ class PlayerCoordinator(
     }
 
     /** Berhenti sungguhan (tombol Stop Bluetooth/notifikasi). */
-    fun stopPlayback() {
+    fun stopPlayback() = onMain { stopPlaybackOnMain() }
+
+    private fun stopPlaybackOnMain() {
         wantPlaying = false
+        lastKnownPlaying = false
         saveCurrentPosition()
         activePlayer()?.stop()
         onStatus("Pemutaran dihentikan.")
         onPlaybackStateChanged()
     }
 
-    fun playNext() {
+    fun playNext() = onMain { playNextOnMain() }
+
+    private fun playNextOnMain() {
         // Item berikutnya sudah siap di pemutar: lompat seketika,
         // tanpa menunggu penyelesaian URL dari jaringan.
         val player = activePlayer()
@@ -700,7 +751,9 @@ class PlayerCoordinator(
         }
     }
 
-    fun playPrevious() {
+    fun playPrevious() = onMain { playPreviousOnMain() }
+
+    private fun playPreviousOnMain() {
         val prev = QueueManager.previousIndex()
         if (prev == -1) {
             // Seperti aplikasi profesional: di lagu pertama, Sebelumnya
@@ -809,6 +862,7 @@ class PlayerCoordinator(
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        lastKnownPlaying = isPlaying
         onPlaybackStateChanged()
     }
 
