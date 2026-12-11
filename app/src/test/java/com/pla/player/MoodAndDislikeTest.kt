@@ -2,6 +2,7 @@ package com.pla.player
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,6 +23,12 @@ import org.robolectric.annotation.Config
 class MoodAndDislikeTest {
 
     private val ctx: Context get() = ApplicationProvider.getApplicationContext()
+
+    @After
+    fun cleanupSharedState() {
+        QueueManager.clear()
+        Store.savePlaybackState(ctx, emptyList(), -1, wantPlaying = false)
+    }
 
     private fun song(id: String) =
         Song(id, "Judul $id", "Channel", 240, "", "https://www.youtube.com/watch?v=$id")
