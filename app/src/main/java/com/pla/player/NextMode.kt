@@ -2,7 +2,14 @@ package com.pla.player
 
 import kotlin.random.Random
 
-/** How playback continues when a song ends / "next" is pressed. */
+/**
+ * Cara pemutaran berlanjut saat lagu habis / Berikutnya ditekan.
+ * ATURAN RESMI (pelurusan Lutfi 2026-12-11): mode dipilih pengguna
+ * sendiri dan TIDAK PERNAH berganti otomatis. MIX (Campur) = antrean
+ * berjalan dulu lalu musik SERUPA segenre; CHANNEL = hanya channel itu
+ * sampai habis lalu musik serupa, label tetap Channel; SHUFFLE (Acak)
+ * = acak di dalam antrean saja tanpa pengulangan sampai habis.
+ */
 enum class NextMode(val label: String) {
     MIX("Campur"),
     CHANNEL("Berdasarkan Channel"),
@@ -81,7 +88,14 @@ object NextPlanner {
         if (unplayedAfter.isNotEmpty()) return unplayedAfter.first()
         val unplayedAny = sameChannel.filter { queue[it].id !in playedIds }
         if (unplayedAny.isNotEmpty()) return unplayedAny.first()
-        if (after.isNotEmpty()) return after.first()
-        return sameChannel.first()
+        // Semua karya channel ini di antrean SUDAH diputar: channel
+        // HABIS. Kembalikan -1 supaya koordinator mencari karya channel
+        // lain; bila tidak ada lagi, lanjutannya musik SERUPA dengan
+        // label mode tetap Channel (mode tidak pernah berganti otomatis,
+        // pelurusan Lutfi 2026-12-11). Kode lama
+        // mengembalikan lagu channel yang sudah diputar, sehingga bila
+        // hanya ada dua lagu channel itu di daftar, pemutaran berputar
+        // ping-pong di dua lagu itu saja (laporan Lutfi 2026-12-11).
+        return -1
     }
 }

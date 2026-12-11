@@ -7,7 +7,6 @@ import android.view.View
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
-import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
@@ -25,7 +24,6 @@ class QueueActivity : PlaBaseActivity() {
     private lateinit var miniTitle: TextView
     private lateinit var miniThumb: ImageView
     private lateinit var miniPlayPause: ImageButton
-    private var connection: PlayerConnection? = null
     private lateinit var coordinator: PlayerCoordinator
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,23 +52,10 @@ class QueueActivity : PlaBaseActivity() {
         list.adapter = adapter
         list.contentDescription = "Daftar antrean lagu"
 
-        coordinator = PlayerCoordinator(
-            appContext = applicationContext,
-            scope = lifecycleScope,
-            onSongStarted = { song -> showMiniPlayer(song); showQueue() },
-            onStatus = { msg -> statusText.text = msg },
-            onPlaybackStateChanged = { refreshPlayPauseIcon() },
-            onNeedReconnect = { connection?.reconnect() }
-        )
-        connection = PlayerConnection(
-            this,
-            onConnected = { controller ->
-                coordinator.attach(controller)
-                QueueManager.current?.let { showMiniPlayer(it) }
-                refreshPlayPauseIcon()
-            },
-            onFailed = { error -> coordinator.onServiceConnectionFailed(error) }
-        )
+        coordinator = PlayerCoordinator.get(this)
+        bindCoordinatorUi()
+        QueueManager.current?.let { showMiniPlayer(it) }
+        refreshPlayPauseIcon()
         miniPlayPause.setOnClickListener { coordinator.togglePlayPause() }
         findViewById<ImageButton>(R.id.miniNext).setOnClickListener { coordinator.playNext() }
         miniPlayer.setOnClickListener {
@@ -143,9 +128,26 @@ class QueueActivity : PlaBaseActivity() {
         miniPlayPause.contentDescription = if (playing) getString(R.string.pause) else getString(R.string.play)
     }
 
+
+    /** Pasang callback tampilan ke koordinator singleton (seumur proses). */
+    private fun bindCoordinatorUi() {
+        coordinator.bindUi(
+            owner = this,
+            onSongStarted = { song -> showMiniPlayer(song); showQueue() },
+            onStatus = { msg -> statusText.text = msg },
+            onPlaybackStateChanged = { refreshPlayPauseIcon() }
+        )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::coordinator.isInitialized) bindCoordinatorUi()
+    }
+
     override fun onDestroy() {
-        connection?.release()
-        connection = null
+        // Koordinator singleton TIDAK dimatikan: antrean & tombol
+        // notifikasi harus tetap bekerja di luar aplikasi.
+        coordinator.unbindUi(this)
         super.onDestroy()
     }
 }

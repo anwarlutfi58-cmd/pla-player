@@ -51,7 +51,6 @@ class NowPlayingActivity : PlaBaseActivity() {
     private var similarJob: Job? = null
     private var similarForSongId: String? = null
 
-    private var connection: PlayerConnection? = null
     private lateinit var coordinator: PlayerCoordinator
     private val handler = Handler(Looper.getMainLooper())
     private var seeking = false
@@ -133,23 +132,10 @@ class NowPlayingActivity : PlaBaseActivity() {
         similarList.layoutManager = LinearLayoutManager(this)
         similarList.adapter = similarAdapter
 
-        coordinator = PlayerCoordinator(
-            appContext = applicationContext,
-            scope = lifecycleScope,
-            onSongStarted = { bindSong() },
-            onStatus = { msg -> statusText.text = msg },
-            onPlaybackStateChanged = { refreshPlayPauseIcon(); bindIfChanged() },
-            onNeedReconnect = { connection?.reconnect() }
-        )
-        connection = PlayerConnection(
-            this,
-            onConnected = { controller ->
-                coordinator.attach(controller)
-                bindSong()
-                refreshPlayPauseIcon()
-            },
-            onFailed = { error -> coordinator.onServiceConnectionFailed(error) }
-        )
+        coordinator = PlayerCoordinator.get(this)
+        bindCoordinatorUi()
+        bindSong()
+        refreshPlayPauseIcon()
 
         playPause.setOnClickListener { coordinator.togglePlayPause() }
         findViewById<ImageButton>(R.id.npNext).setOnClickListener { coordinator.playNext() }
@@ -449,9 +435,26 @@ class NowPlayingActivity : PlaBaseActivity() {
         super.onStop()
     }
 
+
+    /** Pasang callback tampilan ke koordinator singleton (seumur proses). */
+    private fun bindCoordinatorUi() {
+        coordinator.bindUi(
+            owner = this,
+            onSongStarted = { bindSong() },
+            onStatus = { msg -> statusText.text = msg },
+            onPlaybackStateChanged = { refreshPlayPauseIcon(); bindIfChanged() }
+        )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::coordinator.isInitialized) bindCoordinatorUi()
+    }
+
     override fun onDestroy() {
-        connection?.release()
-        connection = null
+        // Koordinator singleton TIDAK dimatikan: antrean & tombol
+        // notifikasi harus tetap bekerja di luar aplikasi.
+        coordinator.unbindUi(this)
         super.onDestroy()
     }
 

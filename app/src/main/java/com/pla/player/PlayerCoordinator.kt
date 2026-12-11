@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,14 +38,58 @@ import kotlinx.coroutines.withContext
 class PlayerCoordinator(
     private val appContext: Context,
     private val scope: CoroutineScope,
-    private val onSongStarted: (Song) -> Unit,
-    private val onStatus: (String) -> Unit,
-    private val onPlaybackStateChanged: () -> Unit,
+    onSongStarted: (Song) -> Unit = {},
+    onStatus: (String) -> Unit = {},
+    onPlaybackStateChanged: () -> Unit = {},
     private val onNeedReconnect: () -> Unit = {}
 ) : Player.Listener {
 
+    // Callback UI bersifat sementara: activity terdepan memasangnya lewat
+    // [bindUi] dan melepasnya saat hancur. Koordinatornya sendiri hidup
+    // selama proses (singleton, lihat [get]) dengan scope-nya sendiri —
+    // BUKAN lifecycleScope activity. Inilah perbaikan laporan Lutfi
+    // 2026-12-11: dulu tiap activity membuat koordinator sendiri dengan
+    // lifecycleScope; saat keluar aplikasi scope itu mati dan controller
+    // dilepas, tetapi TransportBridge.handler tetap menunjuk koordinator
+    // mati itu, sehingga tombol Berikutnya/Sebelumnya di notifikasi tidak
+    // berfungsi di luar aplikasi dan antrean tidak pernah maju di latar
+    // belakang (hanya mengulang dua lagu yang sudah disiapkan).
+    private var uiOwner: Any? = null
+    private var onSongStarted: (Song) -> Unit = onSongStarted
+    private var onStatus: (String) -> Unit = onStatus
+    private var onPlaybackStateChanged: () -> Unit = onPlaybackStateChanged
+
+    /** Activity terdepan memasang callback tampilannya. */
+    fun bindUi(
+        owner: Any,
+        onSongStarted: (Song) -> Unit,
+        onStatus: (String) -> Unit,
+        onPlaybackStateChanged: () -> Unit
+    ) {
+        uiOwner = owner
+        this.onSongStarted = onSongStarted
+        this.onStatus = onStatus
+        this.onPlaybackStateChanged = onPlaybackStateChanged
+    }
+
+    /** Activity hancur: lepas callback-nya; pemutaran tetap jalan. */
+    fun unbindUi(owner: Any) {
+        if (uiOwner !== owner) return
+        uiOwner = null
+        onSongStarted = {}
+        onStatus = {}
+        onPlaybackStateChanged = {}
+    }
+
     var controller: MediaController? = null
         private set
+
+    /** Koneksi ke PlaybackService milik koordinator sendiri (singleton),
+     *  tidak dilepas saat activity hancur. */
+    private var connection: PlayerConnection? = null
+
+    /** Versi antrean terakhir yang ingatan putarnya sudah direset. */
+    private var seenQueueVersion = -1L
 
     /**
      * Penjaga lanjut-otomatis (lihat PlaybackGuard): setiap lagu yang
@@ -75,14 +120,9 @@ class PlayerCoordinator(
 
     init {
         YoutubeRepository.streamingQuality = Store.streamingQuality(appContext)
-        // Perintah notifikasi/Bluetooth masuk ke koordinator yang hidup.
-        TransportBridge.handler = { action ->
-            when (action) {
-                TransportBridge.Action.NEXT -> playNext()
-                TransportBridge.Action.PREVIOUS -> playPrevious()
-                TransportBridge.Action.STOP -> stopPlayback()
-            }
-        }
+        // Perintah notifikasi/Bluetooth masuk ke koordinator yang hidup
+        // (singleton seumur proses, bukan milik activity).
+        registerTransportHandler()
     }
 
     private fun saveCurrentPosition() {
@@ -98,8 +138,30 @@ class PlayerCoordinator(
         }
     }
 
+    /**
+     * Pastikan koordinator punya koneksi controller sendiri ke service.
+     * Dipanggil singleton; aman dipanggil berulang.
+     */
+    fun ensureConnection() {
+        if (connection != null) {
+            connection?.reconnect()
+            return
+        }
+        connection = PlayerConnection(
+            appContext,
+            onConnected = { c -> attach(c) },
+            onFailed = { error -> onServiceConnectionFailed(error) }
+        )
+    }
+
     fun attach(controller: MediaController) {
+        if (this.controller === controller) {
+            applySpeedAndRepeat(controller)
+            return
+        }
+        this.controller?.removeListener(this)
         this.controller = controller
+        serviceFailed = false
         controller.addListener(this)
         applySpeedAndRepeat(controller)
         val pending = pendingSong
@@ -142,6 +204,7 @@ class PlayerCoordinator(
             pendingSong = song
             pendingLocalUri = localUri
             onStatus("Menghubungkan ke pemutar...")
+            ensureConnection()
             onNeedReconnect()
             return
         }
@@ -166,6 +229,7 @@ class PlayerCoordinator(
             else -> {
                 pendingSong = song
                 onStatus("Menghubungkan ke pemutar...")
+                ensureConnection()
                 onNeedReconnect()
             }
         }
@@ -188,7 +252,7 @@ class PlayerCoordinator(
         onStatus("Memuat lagu: ${song.title}")
         scope.launch {
             try {
-                val url = withContext(Dispatchers.IO) { YoutubeRepository.resolveAudioUrl(song) }
+                val url = withContext(Dispatchers.IO) { resolveStream(song) }
                 preparedNextSongId = null
                 preparedForSongId = null
                 player.setMediaItem(mediaItemFor(song, url))
@@ -206,6 +270,9 @@ class PlayerCoordinator(
             }
         }
     }
+
+    private fun resolveStream(song: Song): String =
+        streamResolverOverride?.invoke(song) ?: YoutubeRepository.resolveAudioUrl(song)
 
     private fun resumePosition(song: Song): Long? =
         PlaybackGuard.safeResumePosition(
@@ -263,11 +330,21 @@ class PlayerCoordinator(
         }
     }
 
+    /** Antrean diganti -> ingatan lagu terputar mulai dari nol lagi. */
+    private fun syncQueueVersion() {
+        val v = QueueManager.queueVersion
+        if (v != seenQueueVersion) {
+            seenQueueVersion = v
+            playedIds.clear()
+        }
+    }
+
     private fun onPlayed(
         song: Song,
         offline: Boolean = false,
         isRecovery: Boolean = false
     ) {
+        syncQueueVersion()
         lastPlayedSong = song
         playedIds.add(song.id)
         Store.addToHistory(appContext, song)
@@ -299,6 +376,7 @@ class PlayerCoordinator(
      * terkait Campur / karya channel).
      */
     private fun plannedNextIndex(): Int {
+        syncQueueVersion()
         val queue = QueueManager.queue
         val curIdx = QueueManager.currentIndex
         if (queue.isEmpty() || curIdx < 0) return -1
@@ -336,7 +414,7 @@ class PlayerCoordinator(
                 val next = QueueManager.queue.getOrNull(nextIdx) ?: return@launch
                 if (next.id == current.id) return@launch
                 if (preparedNextSongId == next.id && preparedForSongId == current.id) return@launch
-                val url = withContext(Dispatchers.IO) { YoutubeRepository.resolveAudioUrl(next) }
+                val url = withContext(Dispatchers.IO) { resolveStream(next) }
                 // Lagu berjalan sudah berganti selagi menyelesaikan URL?
                 if (QueueManager.current?.id != current.id) return@launch
                 val p = activePlayer() ?: return@launch
@@ -370,9 +448,17 @@ class PlayerCoordinator(
     }
 
     /**
-     * Antrean habis: cari lagu lanjutan lebih awal (terkait untuk
-     * Campur, karya channel untuk mode Channel), tambahkan ke antrean,
+     * Antrean habis: cari lagu lanjutan lebih awal, tambahkan ke antrean,
      * kembalikan indeks pertamanya. Acak tidak mencari keluar antrean.
+     *
+     * ATURAN RESMI MODE (pelurusan Lutfi 2026-12-11): mode dipilih
+     * pengguna sendiri dan TIDAK PERNAH berganti otomatis — label mode
+     * tetap yang dipilih. Campur = antrean berjalan dulu, sesudahnya
+     * MUSIK SERUPA (sejenis/segenre: pop lanjut pop, dangdut lanjut
+     * dangdut), bukan campuran acak. Channel = hanya channel itu sampai
+     * habis; sesudah habis lanjutannya musik serupa (atau berhenti bila
+     * serupa pun tidak ada), label tetap Channel. Acak = acak di dalam
+     * antrean saja tanpa pengulangan sampai habis.
      */
     private suspend fun fetchContinuationEarly(current: Song): Int? {
         if (fetchingMore) return null
@@ -382,13 +468,34 @@ class PlayerCoordinator(
         return try {
             val more = withContext(Dispatchers.IO) {
                 if (mode == NextMode.CHANNEL) {
+                    // Mode Channel: yang ditambahkan HANYA karya channel
+                    // yang sama, supaya yang terputar memang channel itu
+                    // sampai habis (permintaan Lutfi), bukan campuran
+                    // lagu serupa umum.
+                    val key = SearchRanker.normalize(current.channel)
                     YoutubeRepository.channelSongs(ChannelResult("", current.channel, ""))
+                        .filter { SearchRanker.normalize(it.channel) == key }
                 } else {
                     YoutubeRepository.relatedSongs(current)
                 }
             }
             val start = QueueManager.appendSongs(more)
-            if (start != -1) start else null
+            if (start != -1) return start
+            if (mode == NextMode.CHANNEL) {
+                // Channel habis (mis. hanya 10 lagu, ya selesai 10 itu):
+                // lanjutannya MUSIK SERUPA, label mode TETAP Channel —
+                // tidak ada pergantian mode otomatis ke Campur.
+                onStatus(
+                    "Lagu dari channel ${current.channel} sudah habis. " +
+                        "Berikutnya musik serupa. Mode tetap Berdasarkan Channel."
+                )
+                val similar = withContext(Dispatchers.IO) {
+                    YoutubeRepository.relatedSongs(current)
+                }
+                val similarStart = QueueManager.appendSongs(similar)
+                return if (similarStart != -1) similarStart else null
+            }
+            null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -517,15 +624,29 @@ class PlayerCoordinator(
         scope.launch {
             try {
                 val more = withContext(Dispatchers.IO) {
+                    val key = SearchRanker.normalize(cur.channel)
                     YoutubeRepository.channelSongs(ChannelResult("", cur.channel, ""))
+                        .filter { SearchRanker.normalize(it.channel) == key }
                 }
                 val start = QueueManager.appendSongs(more)
                 if (start != -1) {
                     playIndex(start)
                 } else {
-                    onStatus("Tidak ada lagi lagu dari channel ${cur.channel}. Beralih ke mode Campur.")
-                    val idx = NextPlanner.sequentialNext(QueueManager.queue.size, QueueManager.currentIndex)
-                    if (idx != -1) playIndex(idx) else fetchRelated(cur)
+                    // Channel habis: lanjut musik SERUPA, mode tidak
+                    // berganti otomatis (label tetap Berdasarkan Channel).
+                    onStatus(
+                        "Lagu dari channel ${cur.channel} sudah habis. " +
+                            "Lanjut musik serupa. Mode tetap Berdasarkan Channel."
+                    )
+                    val similar = withContext(Dispatchers.IO) {
+                        YoutubeRepository.relatedSongs(cur)
+                    }
+                    val similarStart = QueueManager.appendSongs(similar)
+                    if (similarStart != -1) {
+                        playIndex(similarStart)
+                    } else {
+                        onStatus("Tidak ada musik serupa lagi. Pemutaran selesai.")
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -540,7 +661,7 @@ class PlayerCoordinator(
     private fun fetchRelated(cur: Song) {
         if (fetchingMore) return
         fetchingMore = true
-        onStatus("Antrean habis, mencari lagu terkait...")
+        onStatus("Antrean habis, mencari musik serupa...")
         scope.launch {
             try {
                 val related = withContext(Dispatchers.IO) { YoutubeRepository.relatedSongs(cur) }
@@ -548,12 +669,12 @@ class PlayerCoordinator(
                 if (start != -1) {
                     playIndex(start)
                 } else {
-                    onStatus("Tidak ada lagu terkait lagi.")
+                    onStatus("Tidak ada musik serupa lagi. Pemutaran selesai.")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onStatus("Gagal mencari lagu terkait. ${e.message ?: "Periksa koneksi internet."}")
+                onStatus("Gagal mencari musik serupa. ${e.message ?: "Periksa koneksi internet."}")
             } finally {
                 fetchingMore = false
             }
@@ -696,6 +817,54 @@ class PlayerCoordinator(
             advance(manual = false, reason = "pemulihan aliran gagal")
         } else {
             onStatus("Gagal memutar lagu. Aliran mungkin sudah kedaluwarsa atau koneksi bermasalah.")
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var instance: PlayerCoordinator? = null
+
+        /**
+         * Koordinator tunggal seumur proses dengan scope-nya sendiri.
+         * Activity hanya memasang/melepas callback UI; antrean, mode
+         * lanjut, penyiapan lagu berikutnya, dan handler notifikasi/
+         * Bluetooth tetap hidup saat tidak ada activity (di luar
+         * aplikasi / layar terkunci) selama service memutar lagu.
+         */
+        fun get(context: Context): PlayerCoordinator {
+            val existing = instance
+            if (existing != null) {
+                existing.registerTransportHandler()
+                existing.ensureConnection()
+                return existing
+            }
+            return synchronized(this) {
+                instance ?: PlayerCoordinator(
+                    appContext = context.applicationContext,
+                    scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+                ).also {
+                    instance = it
+                    it.ensureConnection()
+                }
+            }
+        }
+
+        /**
+         * Jahitan bukti emulator: ganti penyelesaian URL aliran dengan
+         * nada lokal supaya antrean latar bisa dibuktikan tanpa jaringan.
+         * Null di pemakaian nyata.
+         */
+        @Volatile
+        var streamResolverOverride: ((Song) -> String)? = null
+    }
+
+    private fun registerTransportHandler() {
+        TransportBridge.handler = { action ->
+            when (action) {
+                TransportBridge.Action.NEXT -> playNext()
+                TransportBridge.Action.PREVIOUS -> playPrevious()
+                TransportBridge.Action.STOP -> stopPlayback()
+            }
         }
     }
 }

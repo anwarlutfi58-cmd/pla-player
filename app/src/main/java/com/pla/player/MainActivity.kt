@@ -45,7 +45,6 @@ class MainActivity : PlaBaseActivity() {
     private lateinit var miniPlayPause: ImageButton
 
     private lateinit var adapter: SongAdapter
-    private var connection: PlayerConnection? = null
     private lateinit var coordinator: PlayerCoordinator
     private var mode: Mode = Mode.RESULTS
 
@@ -118,23 +117,10 @@ class MainActivity : PlaBaseActivity() {
         list.layoutManager = LinearLayoutManager(this)
         list.adapter = adapter
 
-        coordinator = PlayerCoordinator(
-            appContext = applicationContext,
-            scope = lifecycleScope,
-            onSongStarted = { song -> showMiniPlayer(song) },
-            onStatus = { msg -> statusText.text = msg },
-            onPlaybackStateChanged = { refreshPlayPauseIcon() },
-            onNeedReconnect = { connection?.reconnect() }
-        )
-        connection = PlayerConnection(
-            this,
-            onConnected = { controller ->
-                coordinator.attach(controller)
-                QueueManager.current?.let { showMiniPlayer(it) }
-                refreshPlayPauseIcon()
-            },
-            onFailed = { error -> coordinator.onServiceConnectionFailed(error) }
-        )
+        coordinator = PlayerCoordinator.get(this)
+        bindCoordinatorUi()
+        QueueManager.current?.let { showMiniPlayer(it) }
+        refreshPlayPauseIcon()
         requestNotificationPermissionIfNeeded()
 
         ContextCompat.registerReceiver(
@@ -187,6 +173,7 @@ class MainActivity : PlaBaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (::coordinator.isInitialized) bindCoordinatorUi()
         if (mode != Mode.RESULTS) showMode(mode)
         QueueManager.current?.let { showMiniPlayer(it) }
         refreshPlayPauseIcon()
@@ -528,13 +515,25 @@ class MainActivity : PlaBaseActivity() {
         var homeFeedFetcherOverride: ((String) -> List<Song>)? = null
     }
 
+
+    /** Pasang callback tampilan ke koordinator singleton (seumur proses). */
+    private fun bindCoordinatorUi() {
+        coordinator.bindUi(
+            owner = this,
+            onSongStarted = { song -> showMiniPlayer(song) },
+            onStatus = { msg -> statusText.text = msg },
+            onPlaybackStateChanged = { refreshPlayPauseIcon() }
+        )
+    }
+
     override fun onDestroy() {
         try {
             unregisterReceiver(downloadReceiver)
         } catch (_: Exception) {
         }
-        connection?.release()
-        connection = null
+        // Koordinator singleton TIDAK dimatikan: antrean & tombol
+        // notifikasi harus tetap bekerja di luar aplikasi.
+        coordinator.unbindUi(this)
         super.onDestroy()
     }
 }

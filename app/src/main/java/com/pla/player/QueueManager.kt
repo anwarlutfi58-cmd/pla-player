@@ -7,11 +7,21 @@ object QueueManager {
     var currentIndex: Int = -1
         private set
 
+    /**
+     * Naik setiap antrean DIGANTI (setQueue) — bukan saat ditambah lagu
+     * lanjutan. Koordinator memakainya untuk mereset ingatan lagu yang
+     * sudah diputar, supaya antrean baru tidak dianggap sudah habis
+     * karena lagu-lagunya pernah diputar dari antrean sebelumnya.
+     */
+    var queueVersion: Long = 0
+        private set
+
     val current: Song? get() = queue.getOrNull(currentIndex)
     val hasNext: Boolean get() = nextIndex() != -1
     val hasPrevious: Boolean get() = previousIndex() != -1
 
     fun setQueue(songs: List<Song>, startIndex: Int = -1) {
+        queueVersion++
         queue = songs
         currentIndex = if (startIndex in songs.indices) startIndex else -1
     }
