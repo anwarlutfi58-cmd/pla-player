@@ -46,7 +46,7 @@ class PlaybackService : MediaSessionService() {
     /** Notifikasi pernah tampil untuk pemutaran ini (untuk siklus hidup). */
     private var notificationShown = false
     private var hidePostponements = 0
-    private val hideNotificationRunnable = Runnable {
+    private val hideNotificationRunnable: Runnable = Runnable {
         // Periksa ulang sebelum membunuh: bila lagu baru/pemulihan
         // aliran sudah jalan lagi dalam tenggang, jangan sentuh.
         val player = exoPlayer
