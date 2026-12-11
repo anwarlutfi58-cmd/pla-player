@@ -128,4 +128,29 @@ class LiveNetworkProofTest {
         assertTrue("Halaman lanjutan tidak menambah hasil", merged.size > page1.songs.size)
         println("LIVE_PAGING_PROOF=PASS")
     }
+
+    /**
+     * Bukti live perbaikan 2026-12-11 (tangkapan layar Lutfi): lagu
+     * serupa untuk contoh persisnya "Melati - Fira Cantika" benar-benar
+     * terambil dari jaringan, bukan daftar kosong.
+     */
+    @Test
+    fun liveSimilarSongsForMelatiFiraCantika() {
+        assumeTrue("PLA_LIVE != 1 — live proof dilewati", System.getenv("PLA_LIVE") == "1")
+
+        val results = YoutubeRepository.search("Melati Fira Cantika")
+        assertTrue("Pencarian Melati kosong", results.isNotEmpty())
+        val melati = results.firstOrNull {
+            it.title.contains("Melati", ignoreCase = true)
+        } ?: results[0]
+        println("LIVE_MELATI=${melati.title} | ${melati.channel} | id=${melati.id}")
+
+        val similar = YoutubeRepository.similarSongs(melati)
+        println("LIVE_SIMILAR=${similar.size}")
+        similar.take(5).forEach { println("LIVE_SIMILAR_ITEM=${it.title} | ${it.channel}") }
+        assertTrue("Lagu serupa Melati kosong", similar.isNotEmpty())
+        assertTrue("Lagu serupa tidak boleh memuat lagu itu sendiri",
+            similar.none { it.id == melati.id })
+        println("LIVE_SIMILAR_PROOF=PASS")
+    }
 }

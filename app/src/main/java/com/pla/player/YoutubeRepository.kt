@@ -210,21 +210,35 @@ object YoutubeRepository {
      * yang lain; dua-duanya gagal -> exception jujur ke pemanggil.
      */
     fun similarSongs(song: Song): List<Song> {
+        // Dua jalur diambil BERSAMAAN (perbaikan 2026-12-11): sebelumnya
+        // berurutan — terkait dulu (rantai sampai 3 percobaan), baru
+        // karya channel (cari channel + browse) — sehingga daftar lagu
+        // serupa lama sekali munculnya di layar Sedang Diputar.
         var related: List<Song> = emptyList()
         var sameChannel: List<Song> = emptyList()
-        var lastError: Exception? = null
-        try {
-            related = relatedSongs(song)
-        } catch (e: Exception) {
-            lastError = e
+        var relatedError: Exception? = null
+        var channelError: Exception? = null
+        val relatedThread = Thread {
+            try {
+                related = relatedSongs(song)
+            } catch (e: Exception) {
+                relatedError = e
+            }
         }
-        try {
-            sameChannel = channelSongs(ChannelResult("", song.channel, ""))
-                .filter { it.id != song.id }
-        } catch (e: Exception) {
-            lastError = e
+        val channelThread = Thread {
+            try {
+                sameChannel = channelSongs(ChannelResult("", song.channel, ""))
+                    .filter { it.id != song.id }
+            } catch (e: Exception) {
+                channelError = e
+            }
         }
+        relatedThread.start()
+        channelThread.start()
+        relatedThread.join()
+        channelThread.join()
         val merged = SimilarSongs.merge(song, related, sameChannel)
+        val lastError = relatedError ?: channelError
         if (merged.isEmpty() && lastError != null) throw lastError
         Log.i(TAG, "similar '${song.title}': terkait=${related.size}, channel=${sameChannel.size}, gabung=${merged.size}")
         return merged

@@ -9,6 +9,7 @@ import android.os.Looper
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.view.View
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.lifecycle.lifecycleScope
@@ -43,6 +44,8 @@ class NowPlayingActivity : PlaBaseActivity() {
     private lateinit var sleepBtn: Button
     private lateinit var speedBtn: Button
     private lateinit var statusText: TextView
+    private lateinit var similarStatusText: TextView
+    private lateinit var similarRetryBtn: Button
     private lateinit var similarAdapter: SongAdapter
     private var similarSongs: List<Song> = emptyList()
     private var similarJob: Job? = null
@@ -79,6 +82,12 @@ class NowPlayingActivity : PlaBaseActivity() {
         sleepBtn = findViewById(R.id.npSleep)
         speedBtn = findViewById(R.id.npSpeed)
         statusText = findViewById(R.id.npStatus)
+        similarStatusText = findViewById(R.id.npSimilarStatus)
+        similarRetryBtn = findViewById(R.id.npSimilarRetry)
+        similarRetryBtn.setOnClickListener {
+            val song = QueueManager.current
+            if (song != null) loadSimilar(song, force = true)
+        }
         refreshModeButton()
         refreshRepeatButton()
         refreshSleepButton()
@@ -187,7 +196,11 @@ class NowPlayingActivity : PlaBaseActivity() {
             channelText.text = ""
             boundSongId = null
             similarSongs = emptyList()
+            similarForSongId = null
             similarAdapter.submit(emptyList())
+            similarRetryBtn.visibility = View.GONE
+            similarStatusText.text =
+                "Belum ada lagu yang diputar, jadi belum ada lagu serupa."
             statusText.text = "Belum ada lagu. Kembali ke Beranda, cari lagu, lalu putar."
             return
         }
@@ -207,14 +220,27 @@ class NowPlayingActivity : PlaBaseActivity() {
 
     /**
      * Muat lagu serupa di latar; lagu berjalan tidak terganggu.
-     * Gagal = status jujur, bukan daftar kosong yang diam.
+     *
+     * Perbaikan 2026-12-11 (tangkapan layar Lutfi: di bawah Mode Lanjut
+     * kosong hitam): keadaan lagu serupa kini punya STATUS SENDIRI
+     * ([similarStatusText]) yang tidak tertimpa status "Memutar: ..."
+     * dari coordinator — sebelumnya status memuat/gagal ditulis ke
+     * statusText yang sama lalu langsung ditimpa, jadi kegagalan tidak
+     * pernah terbaca. Gagal/kosong -> status jujur + tombol coba lagi,
+     * tidak ada lagi ruang kosong yang diam.
      */
-    private fun loadSimilar(song: Song) {
-        if (similarForSongId == song.id && similarSongs.isNotEmpty()) return
+    private fun loadSimilar(song: Song, force: Boolean = false) {
+        if (!force && similarForSongId == song.id) {
+            // Sudah terisi, atau sedang dimuat untuk lagu yang sama:
+            // jangan mulai ulang (bindSong bisa terpanggil lagi saat
+            // koneksi pemutar tersambung).
+            if (similarSongs.isNotEmpty() || similarJob?.isActive == true) return
+        }
         similarForSongId = song.id
         similarSongs = emptyList()
         similarAdapter.submit(emptyList())
-        statusText.text = "Memuat lagu serupa untuk: ${song.title}"
+        similarRetryBtn.visibility = View.GONE
+        similarStatusText.text = "Memuat lagu serupa..."
         similarJob?.cancel()
         similarJob = lifecycleScope.launch {
             try {
@@ -225,17 +251,27 @@ class NowPlayingActivity : PlaBaseActivity() {
                 if (QueueManager.current?.id != song.id) return@launch
                 similarSongs = similar
                 similarAdapter.submit(similar.map { RowItem.SongRow(it) })
-                statusText.text = if (similar.isEmpty()) {
-                    "Belum ada lagu serupa untuk lagu ini. Mode lanjut tetap mencari lagu berikutnya saat lagu habis."
+                if (similar.isEmpty()) {
+                    similarStatusText.text =
+                        "Belum ada lagu serupa untuk lagu ini. " +
+                            "Mode lanjut tetap mencari lagu berikutnya saat lagu habis."
+                    similarRetryBtn.visibility = View.VISIBLE
                 } else {
-                    "Lagu serupa: ${similar.size} lagu di bawah. Ketuk satu untuk langsung memutarnya."
+                    similarStatusText.text =
+                        "Ada ${similar.size} lagu serupa di bawah ini. " +
+                            "Ketuk satu lagu untuk langsung memutarnya."
+                    similarRetryBtn.visibility = View.GONE
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (QueueManager.current?.id == song.id) {
-                    statusText.text =
-                        "Gagal memuat lagu serupa. Periksa internet, lagu yang berjalan tidak terganggu. (${e.message ?: "kesalahan tidak diketahui"})"
+                    similarSongs = emptyList()
+                    similarAdapter.submit(emptyList())
+                    similarStatusText.text =
+                        "Gagal memuat lagu serupa. Periksa internet lalu coba lagi; " +
+                            "lagu yang sedang diputar tidak terganggu."
+                    similarRetryBtn.visibility = View.VISIBLE
                 }
             }
         }
