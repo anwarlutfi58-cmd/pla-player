@@ -103,7 +103,16 @@ class PlaybackConnectionTest {
             commands = ctrl.availableCommands
         }
         val cmds = commands!!
-        for (cmd in TransportBridge.REQUIRED_COMMANDS) {
+        // Perintah inti notifikasi/Bluetooth. (Varian *_MEDIA_ITEM
+        // disaring MediaController saat timeline satu item; tombol
+        // Berikutnya notifikasi memakai COMMAND_SEEK_TO_NEXT.)
+        for (cmd in listOf(
+            Player.COMMAND_PLAY_PAUSE,
+            Player.COMMAND_STOP,
+            Player.COMMAND_SEEK_TO_NEXT,
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM
+        )) {
             assertTrue("Perintah transport hilang: $cmd", cmds.contains(cmd))
         }
 
