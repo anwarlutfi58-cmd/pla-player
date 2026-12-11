@@ -4,6 +4,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -159,6 +160,108 @@ object InnerTubeClient {
         } catch (e: Exception) {
             null
         }
+    }
+
+
+    // ------------------------------------------------------------ suggestions
+
+    /**
+     * Saran pencarian online YouTube (endpoint suggestqueries yang sama
+     * dengan kolom cari youtube.com). Ketik satu kata -> banyak saran.
+     * Blocking; panggil dari thread latar. Gagal -> exception, pemanggil
+     * tetap menampilkan saran riwayat lokal.
+     */
+    fun suggestions(query: String): List<String> {
+        val q = URLEncoder.encode(query, "UTF-8")
+        val url = "https://suggestqueries-clients6.youtube.com/complete/search" +
+            "?client=youtube&hl=id&gl=ID&q=$q"
+        val req = Request.Builder().url(url).header("User-Agent", UA_WEB).build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("HTTP ${resp.code} dari saran pencarian")
+            }
+            val text = resp.body?.string()
+                ?: throw IllegalStateException("Balasan kosong dari saran pencarian")
+            return SuggestionParser.parse(text)
+        }
+    }
+
+    // ------------------------------------------------- search with continuation
+
+    /**
+     * Halaman pertama pencarian WEB + token lanjutan (continuation),
+     * supaya hasil tidak berhenti di ±20: token dari
+     * continuationItemRenderer dipakai [searchWebContinuation] saat
+     * daftar digulir ke bawah. Terbukti live 2026-12-11 untuk
+     * "Simpati musik": 18 -> +19 -> +20 -> +19 hasil baru.
+     */
+    fun searchWebPage(query: String): Pair<List<Song>, String?> {
+        val body = baseBody(
+            clientName = "WEB", clientVersion = "2.20240111.01.00", ua = UA_WEB
+        ).apply {
+            put("query", query)
+            put("context", bodyContextWithLocale())
+        }
+        val json = post("www.youtube.com", "search", KEY_WEB, body, clientId = "1", version = "2.20240111.01.00", ua = UA_WEB)
+        return parseSearchPage(json)
+    }
+
+    /** Halaman lanjutan pencarian dari token halaman sebelumnya. */
+    fun searchWebContinuation(token: String): Pair<List<Song>, String?> {
+        val body = baseBody(
+            clientName = "WEB", clientVersion = "2.20240111.01.00", ua = UA_WEB
+        ).apply {
+            put("continuation", token)
+            put("context", bodyContextWithLocale())
+        }
+        val json = post("www.youtube.com", "search", KEY_WEB, body, clientId = "1", version = "2.20240111.01.00", ua = UA_WEB)
+        return parseSearchPage(json)
+    }
+
+    private fun bodyContextWithLocale(): JSONObject = JSONObject().apply {
+        put("client", JSONObject().apply {
+            put("clientName", "WEB")
+            put("clientVersion", "2.20240111.01.00")
+            put("hl", "id")
+            put("gl", "ID")
+            put("userAgent", UA_WEB)
+        })
+        put("user", JSONObject().put("lockedSafetyMode", false))
+        put("request", JSONObject().put("useSsl", true))
+    }
+
+    private fun parseSearchPage(json: JSONObject): Pair<List<Song>, String?> {
+        val out = mutableListOf<Song>()
+        collectVideoItems(json, out)
+        val token = findContinuationToken(json)
+        return out.distinctBy { it.id } to token
+    }
+
+    /**
+     * Token lanjutan HANYA dari continuationItemRenderer (penanda
+     * "muat lagi" di ujung daftar). Token continuationCommand lain di
+     * halaman (chip filter dsb.) BUKAN token halaman berikutnya —
+     * terbukti live: mengambil token yang salah menghasilkan 0 hasil.
+     */
+    private fun findContinuationToken(node: Any?): String? {
+        when (node) {
+            is JSONObject -> {
+                val item = node.optJSONObject("continuationItemRenderer")
+                if (item != null) {
+                    val token = item.optJSONObject("continuationEndpoint")
+                        ?.optJSONObject("continuationCommand")?.optString("token")
+                    if (!token.isNullOrBlank()) return token
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    findContinuationToken(node.opt(keys.next()))?.let { return it }
+                }
+            }
+            is JSONArray -> for (i in 0 until node.length()) {
+                findContinuationToken(node.opt(i))?.let { return it }
+            }
+        }
+        return null
     }
 
     // -------------------------------------------------------------- channels

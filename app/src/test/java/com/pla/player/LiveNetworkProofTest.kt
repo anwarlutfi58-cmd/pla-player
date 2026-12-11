@@ -102,4 +102,30 @@ class LiveNetworkProofTest {
         if (related.isNotEmpty()) println("LIVE_RELATED_FIRST=${related[0].title} | ${related[0].channel}")
         println("LIVE_SMART_PROOF=DONE")
     }
+
+    /**
+     * Bukti live ronde 2026-12-11: saran online untuk satu kata, dan
+     * hasil pencarian TIDAK berhenti di ±20 — halaman lanjutan
+     * (continuation) menambah hasil baru untuk contoh Lutfi
+     * "Simpati musik".
+     */
+    @Test
+    fun liveSuggestionsAndSearchContinuation() {
+        assumeTrue("PLA_LIVE != 1 — live proof dilewati", System.getenv("PLA_LIVE") == "1")
+
+        val suggestions = YoutubeRepository.suggestions("dangdut")
+        println("LIVE_SUGGESTIONS=${suggestions.size}")
+        println("LIVE_SUGGESTIONS_FIRST=${suggestions.take(3)}")
+        assertTrue("Saran online kosong untuk 'dangdut'", suggestions.isNotEmpty())
+
+        val page1 = YoutubeRepository.searchFirstPage("Simpati musik")
+        println("LIVE_PAGE1=${page1.songs.size} token=${page1.continuationToken != null}")
+        assertTrue("Halaman pertama kosong", page1.songs.isNotEmpty())
+        assertTrue("Token lanjutan tidak ada", page1.continuationToken != null)
+        val (more, nextToken) = YoutubeRepository.searchNextPage(page1.continuationToken!!)
+        val merged = SearchPaging.appendUnique(page1.songs, more)
+        println("LIVE_PAGE2_NEW=${merged.size - page1.songs.size} total=${merged.size} tokenBerikut=${nextToken != null}")
+        assertTrue("Halaman lanjutan tidak menambah hasil", merged.size > page1.songs.size)
+        println("LIVE_PAGING_PROOF=PASS")
+    }
 }

@@ -27,6 +27,11 @@ object Store {
     private const val KEY_STREAM_QUALITY = "stream_quality"
     private const val KEY_ACCENT_COLOR = "accent_color"
     private const val KEY_TEXT_SIZE = "text_size"
+    private const val KEY_REPEAT_MODE = "repeat_mode"
+    private const val KEY_PLAYBACK_SPEED = "playback_speed"
+    private const val KEY_PLAYLISTS = "playlists_v2"
+    private const val KEY_ACTIVE_PLAYLIST = "active_playlist_id"
+    private const val KEY_DOWNLOADS = "downloads"
     private const val MAX_HISTORY = 50
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -102,12 +107,14 @@ object Store {
             addedAt.remove(song.id)
             writeList(ctx, KEY_FAVORITES, list)
             writePlaylistAddedAt(ctx, addedAt)
+            syncFirstPlaylist(ctx, list, addedAt)
             false
         } else {
             list.add(0, song)
             addedAt[song.id] = addedAtMillis
             writeList(ctx, KEY_FAVORITES, list)
             writePlaylistAddedAt(ctx, addedAt)
+            syncFirstPlaylist(ctx, list, addedAt)
             true
         }
     }
@@ -335,6 +342,303 @@ object Store {
             map.forEach { (k, v) -> obj.put(k, v) }
             prefs(ctx).edit().putString(KEY_POSITIONS, obj.toString()).apply()
         }
+    }
+
+
+    /** Samakan playlist pertama dengan kunci lama sesudah toggle hati. */
+    @Synchronized
+    private fun syncFirstPlaylist(ctx: Context, songs: List<Song>, addedAt: Map<String, Long>) {
+        if (prefs(ctx).getString(KEY_PLAYLISTS, null) == null) return
+        val lists = playlists(ctx).toMutableList()
+        if (lists.isEmpty()) return
+        lists[0] = lists[0].copy(songs = songs.toList(), addedAt = addedAt.toMap())
+        writePlaylists(ctx, lists)
+    }
+
+    // ------------------------------------------------ mode ulang & kecepatan
+
+    fun repeatMode(ctx: Context): RepeatMode =
+        RepeatMode.fromName(prefs(ctx).getString(KEY_REPEAT_MODE, null))
+
+    fun setRepeatMode(ctx: Context, mode: RepeatMode) {
+        prefs(ctx).edit().putString(KEY_REPEAT_MODE, mode.name).apply()
+    }
+
+    /** Kecepatan putar tersimpan (0,5x-2x). Bawaan 1x. */
+    fun playbackSpeed(ctx: Context): Float =
+        prefs(ctx).getFloat(KEY_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f)
+
+    fun setPlaybackSpeed(ctx: Context, speed: Float) {
+        prefs(ctx).edit().putFloat(KEY_PLAYBACK_SPEED, speed.coerceIn(0.5f, 2.0f)).apply()
+    }
+
+    // ------------------------------------------------ playlist lebih dari satu
+
+    /**
+     * Playlist bernama. Playlist LAMA (kunci favorites) bermigrasi jadi
+     * playlist pertama "Playlist Saya" — tidak ada lagu yang hilang, dan
+     * kunci lama tetap dicerminkan dari playlist pertama supaya jalur
+     * lama (hati, urutan, Beranda Cerdas) tidak berubah perilaku.
+     */
+    data class NamedPlaylist(
+        val id: String,
+        val name: String,
+        val songs: List<Song>,
+        val addedAt: Map<String, Long>
+    )
+
+    @Synchronized
+    fun playlists(ctx: Context): List<NamedPlaylist> {
+        val raw = prefs(ctx).getString(KEY_PLAYLISTS, null)
+        if (raw != null) {
+            try {
+                val arr = JSONArray(raw)
+                val out = mutableListOf<NamedPlaylist>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val songs = mutableListOf<Song>()
+                    val songArr = o.optJSONArray("songs") ?: JSONArray()
+                    for (j in 0 until songArr.length()) {
+                        songArr.optJSONObject(j)?.let { songs.add(Song.fromJson(it)) }
+                    }
+                    val added = mutableMapOf<String, Long>()
+                    val addedObj = o.optJSONObject("addedAt")
+                    if (addedObj != null) {
+                        val keys = addedObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            added[k] = addedObj.optLong(k)
+                        }
+                    }
+                    out.add(
+                        NamedPlaylist(
+                            o.optString("id").ifBlank { "pl-$i" },
+                            o.optString("name").ifBlank { "Playlist ${i + 1}" },
+                            songs, added
+                        )
+                    )
+                }
+                if (out.isNotEmpty()) return out
+            } catch (_: Exception) {
+                // JSON rusak: jatuh ke migrasi dari kunci lama di bawah.
+            }
+        }
+        val migrated = NamedPlaylist(
+            id = "utama",
+            name = "Playlist Saya",
+            songs = readList(ctx, KEY_FAVORITES),
+            addedAt = playlistAddedAt(ctx)
+        )
+        writePlaylists(ctx, listOf(migrated))
+        return listOf(migrated)
+    }
+
+    @Synchronized
+    private fun writePlaylists(ctx: Context, lists: List<NamedPlaylist>) {
+        val arr = JSONArray()
+        for (pl in lists) {
+            val o = org.json.JSONObject()
+            o.put("id", pl.id)
+            o.put("name", pl.name)
+            val songArr = JSONArray()
+            pl.songs.forEach { songArr.put(it.toJson()) }
+            o.put("songs", songArr)
+            val addedObj = org.json.JSONObject()
+            pl.addedAt.forEach { (k, v) -> addedObj.put(k, v) }
+            o.put("addedAt", addedObj)
+            arr.put(o)
+        }
+        prefs(ctx).edit().putString(KEY_PLAYLISTS, arr.toString()).apply()
+        // Cerminkan playlist pertama ke kunci lama (jalur hati/urutan).
+        lists.firstOrNull()?.let { first ->
+            writeList(ctx, KEY_FAVORITES, first.songs)
+            writePlaylistAddedAt(ctx, first.addedAt)
+        }
+    }
+
+    fun activePlaylistId(ctx: Context): String {
+        val lists = playlists(ctx)
+        val saved = prefs(ctx).getString(KEY_ACTIVE_PLAYLIST, null)
+        return lists.firstOrNull { it.id == saved }?.id ?: lists.first().id
+    }
+
+    fun setActivePlaylist(ctx: Context, id: String) {
+        prefs(ctx).edit().putString(KEY_ACTIVE_PLAYLIST, id).apply()
+    }
+
+    fun activePlaylist(ctx: Context): NamedPlaylist =
+        playlists(ctx).first { it.id == activePlaylistId(ctx) }
+
+    /** Lagu playlist aktif dalam urutan tampil/putar terpilih. */
+    fun activePlaylistSorted(ctx: Context): List<Song> {
+        val pl = activePlaylist(ctx)
+        return PlaylistSorter.sort(pl.songs, pl.addedAt, playlistOrder(ctx))
+    }
+
+    fun createPlaylist(ctx: Context, name: String): NamedPlaylist {
+        val clean = name.trim().ifBlank { "Playlist Baru" }
+        val lists = playlists(ctx).toMutableList()
+        val created = NamedPlaylist(
+            id = "pl-${System.currentTimeMillis()}",
+            name = clean,
+            songs = emptyList(),
+            addedAt = emptyMap()
+        )
+        lists.add(created)
+        writePlaylists(ctx, lists)
+        setActivePlaylist(ctx, created.id)
+        return created
+    }
+
+    fun renamePlaylist(ctx: Context, id: String, name: String): Boolean {
+        val clean = name.trim()
+        if (clean.isBlank()) return false
+        val lists = playlists(ctx).map {
+            if (it.id == id) it.copy(name = clean) else it
+        }
+        writePlaylists(ctx, lists)
+        return true
+    }
+
+    /** Hapus playlist; playlist terakhir tidak bisa dihapus. */
+    fun deletePlaylist(ctx: Context, id: String): Boolean {
+        val lists = playlists(ctx)
+        if (lists.size <= 1) return false
+        val remaining = lists.filter { it.id != id }
+        if (remaining.size == lists.size) return false
+        writePlaylists(ctx, remaining)
+        if (activePlaylistId(ctx) == id) setActivePlaylist(ctx, remaining.first().id)
+        return true
+    }
+
+    /** Simpan lagu ke playlist pilihan. false bila sudah ada di sana. */
+    @Synchronized
+    fun addToPlaylist(ctx: Context, playlistId: String, song: Song): Boolean {
+        var added = false
+        val lists = playlists(ctx).map { pl ->
+            if (pl.id != playlistId || pl.songs.any { it.id == song.id }) {
+                pl
+            } else {
+                added = true
+                pl.copy(
+                    songs = listOf(song) + pl.songs,
+                    addedAt = pl.addedAt + (song.id to System.currentTimeMillis())
+                )
+            }
+        }
+        if (added) writePlaylists(ctx, lists)
+        return added
+    }
+
+    /** Hapus lagu dari playlist aktif (tombol hati di halaman Playlist). */
+    @Synchronized
+    fun removeFromActivePlaylist(ctx: Context, song: Song) {
+        val activeId = activePlaylistId(ctx)
+        val lists = playlists(ctx).map { pl ->
+            if (pl.id != activeId) pl
+            else pl.copy(
+                songs = pl.songs.filter { it.id != song.id },
+                addedAt = pl.addedAt - song.id
+            )
+        }
+        writePlaylists(ctx, lists)
+    }
+
+    fun isInActivePlaylist(ctx: Context, song: Song): Boolean =
+        activePlaylist(ctx).songs.any { it.id == song.id }
+
+    /**
+     * Tombol hati: simpan/hapus dari playlist AKTIF. Bila playlist aktif
+     * adalah playlist pertama, jalur lama (favorites) yang dipakai
+     * supaya semua cermin tetap sama. True = sekarang tersimpan.
+     */
+    @Synchronized
+    fun toggleActivePlaylist(ctx: Context, song: Song): Boolean {
+        val lists = playlists(ctx)
+        val activeId = activePlaylistId(ctx)
+        if (lists.firstOrNull()?.id == activeId) return toggleFavorite(ctx, song)
+        return if (isInActivePlaylist(ctx, song)) {
+            removeFromActivePlaylist(ctx, song)
+            false
+        } else {
+            addToPlaylist(ctx, activeId, song)
+        }
+    }
+
+    // ------------------------------------------------------------ unduhan
+
+    /** Satu unduhan tercatat: lagunya, berkasnya, dan status selesainya. */
+    data class DownloadedSong(
+        val song: Song,
+        val fileName: String,
+        val downloadId: Long,
+        val localUri: String,
+        val done: Boolean
+    )
+
+    @Synchronized
+    fun downloads(ctx: Context): List<DownloadedSong> {
+        val raw = prefs(ctx).getString(KEY_DOWNLOADS, null) ?: return emptyList()
+        val out = mutableListOf<DownloadedSong>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val songObj = o.optJSONObject("song") ?: continue
+                out.add(
+                    DownloadedSong(
+                        Song.fromJson(songObj),
+                        o.optString("fileName"),
+                        o.optLong("downloadId", -1L),
+                        o.optString("localUri"),
+                        o.optBoolean("done", false)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return out
+    }
+
+    @Synchronized
+    private fun writeDownloads(ctx: Context, list: List<DownloadedSong>) {
+        val arr = JSONArray()
+        for (d in list) {
+            val o = org.json.JSONObject()
+            o.put("song", d.song.toJson())
+            o.put("fileName", d.fileName)
+            o.put("downloadId", d.downloadId)
+            o.put("localUri", d.localUri)
+            o.put("done", d.done)
+            arr.put(o)
+        }
+        prefs(ctx).edit().putString(KEY_DOWNLOADS, arr.toString()).apply()
+    }
+
+    /** Catat unduhan yang baru dimulai (satu catatan per lagu). */
+    @Synchronized
+    fun recordDownload(ctx: Context, song: Song, fileName: String, downloadId: Long) {
+        val list = downloads(ctx).filter { it.song.id != song.id }.toMutableList()
+        list.add(0, DownloadedSong(song, fileName, downloadId, "", done = false))
+        writeDownloads(ctx, list)
+    }
+
+    /** Tandai unduhan selesai + alamat berkas lokalnya untuk putar offline. */
+    @Synchronized
+    fun markDownloadDone(ctx: Context, downloadId: Long, localUri: String) {
+        val list = downloads(ctx).map {
+            if (it.downloadId == downloadId) it.copy(localUri = localUri, done = true) else it
+        }
+        writeDownloads(ctx, list)
+    }
+
+    @Synchronized
+    fun removeDownload(ctx: Context, songId: String): DownloadedSong? {
+        val list = downloads(ctx)
+        val removed = list.firstOrNull { it.song.id == songId } ?: return null
+        writeDownloads(ctx, list.filter { it.song.id != songId })
+        return removed
     }
 
     fun removeSearchTerm(ctx: Context, term: String) {

@@ -127,35 +127,45 @@ class RowActionsTest {
     }
 
     @Test
-    fun suggestionClickRerunsSearchAndHidesSuggestions() {
+    fun searchBarOpensDedicatedSearchPageAndHomeUnaffected() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val input = activity.findViewById<EditText>(R.id.searchInput)
+        assertTrue(input.performClick())
+        val next = org.robolectric.Shadows.shadowOf(activity).nextStartedActivity
+        assertEquals(SearchActivity::class.java.name, next.component?.className)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun suggestionClickOnSearchPageRunsSearch() {
         val appCtx = ApplicationProvider.getApplicationContext<Context>()
         Store.clearSearchHistory(appCtx)
         Store.addSearchTerm(appCtx, "Separuh Aku")
         Store.addSearchTerm(appCtx, "lutfi anwar")
-
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val activity = controller.get()
-        val input = activity.findViewById<EditText>(R.id.searchInput)
-        val box = activity.findViewById<View>(R.id.suggestionBox)
-        val suggestions = activity.findViewById<RecyclerView>(R.id.suggestionList)
-        val status = activity.findViewById<TextView>(R.id.statusText)
-
-        input.requestFocus()
-        assertEquals(View.VISIBLE, box.visibility)
-        layoutList(suggestions)
-        assertTrue(suggestions.childCount >= 1)
-        val firstRow = suggestions.getChildAt(0)
-        assertTrue(
-            firstRow.contentDescription.toString()
-                .startsWith("Pencarian sebelumnya: lutfi anwar")
-        )
-
-        assertTrue(firstRow.performClick())
-        // Search starts for that exact term; suggestions are hidden.
-        assertEquals("Mencari lagu: lutfi anwar", status.text.toString())
-        assertEquals(View.GONE, box.visibility)
-        assertEquals("lutfi anwar", input.text.toString())
-
-        controller.pause().stop().destroy()
+        SearchActivity.suggestionFetcherOverride = { listOf("lutfi anwar terbaru") }
+        SearchActivity.searchFetcherOverride = { q ->
+            SearchPage(null, listOf(song("s1")), "token-1")
+        }
+        try {
+            val controller = Robolectric.buildActivity(SearchActivity::class.java).setup()
+            val activity = controller.get()
+            val suggestions = activity.findViewById<RecyclerView>(R.id.suggestionList)
+            val status = activity.findViewById<TextView>(R.id.searchStatus)
+            layoutList(suggestions)
+            assertTrue(suggestions.childCount >= 1)
+            val firstRow = suggestions.getChildAt(0)
+            assertTrue(
+                firstRow.contentDescription.toString()
+                    .startsWith("Pencarian sebelumnya: lutfi anwar")
+            )
+            assertTrue(firstRow.performClick())
+            assertEquals("Mencari lagu: lutfi anwar", status.text.toString())
+            assertEquals(View.GONE, suggestions.visibility)
+            controller.pause().stop().destroy()
+        } finally {
+            SearchActivity.suggestionFetcherOverride = null
+            SearchActivity.searchFetcherOverride = null
+        }
     }
 }

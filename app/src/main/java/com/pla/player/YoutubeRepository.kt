@@ -146,6 +146,90 @@ object YoutubeRepository {
         return channelSongs(channel)
     }
 
+
+    /** Saran pencarian online; gagal -> daftar kosong (lokal tetap tampil). */
+    fun suggestions(query: String): List<String> =
+        try {
+            InnerTubeClient.suggestions(query)
+        } catch (e: Exception) {
+            Log.i(TAG, "saran online gagal untuk '$query': ${e.message}")
+            emptyList()
+        }
+
+    /**
+     * Halaman pertama pencarian DENGAN token lanjutan. Jalur utama
+     * InnerTube WEB (terbukti bisa continuation); perankingan channel +
+     * penggabungan karya channel sama seperti [searchSmart]. Bila jalur
+     * utama gagal/kosong, jatuh ke rantai lama [searchSmart] dengan
+     * token null — sumber cadangan itu tidak mendukung muat lanjutan,
+     * dan itu dinyatakan apa adanya (tidak ada tombol pura-pura).
+     */
+    fun searchFirstPage(query: String): SearchPage {
+        try {
+            val (raw, token) = InnerTubeClient.searchWebPage(query)
+            if (raw.isNotEmpty()) {
+                val ranked = SearchRanker.rank(raw, query)
+                val channels = try {
+                    InnerTubeClient.searchChannels(query)
+                } catch (e: Exception) {
+                    emptyList()
+                }
+                val header = SearchRanker.channelMatch(query, ranked, channels)
+                var songs = ranked
+                if (header != null) {
+                    try {
+                        val works = channelSongs(header)
+                        if (works.isNotEmpty()) {
+                            val known = works.map { it.id }.toHashSet()
+                            songs = works + ranked.filter { it.id !in known }
+                        }
+                    } catch (e: Exception) {
+                        Log.i(TAG, "searchFirstPage gabung karya channel gagal: ${e.message}")
+                    }
+                }
+                Log.i(TAG, "searchFirstPage '$query': ${songs.size} lagu, token=${token != null}")
+                return SearchPage(header, songs, token)
+            }
+        } catch (e: Exception) {
+            Log.i(TAG, "searchFirstPage jalur utama gagal untuk '$query': ${e.message}")
+        }
+        val (header, songs) = searchSmart(query)
+        return SearchPage(header, songs, null)
+    }
+
+    /** Halaman lanjutan; token berikutnya null bila hasil sudah habis. */
+    fun searchNextPage(token: String): Pair<List<Song>, String?> {
+        val (songs, nextToken) = InnerTubeClient.searchWebContinuation(token)
+        Log.i(TAG, "searchNextPage: +${songs.size} lagu, tokenBerikut=${nextToken != null}")
+        return songs to nextToken
+    }
+
+    /**
+     * Lagu serupa untuk layar Sedang Diputar: terkait judul/genre +
+     * karya lain channel yang sama. Satu jalur gagal tidak mengosongkan
+     * yang lain; dua-duanya gagal -> exception jujur ke pemanggil.
+     */
+    fun similarSongs(song: Song): List<Song> {
+        var related: List<Song> = emptyList()
+        var sameChannel: List<Song> = emptyList()
+        var lastError: Exception? = null
+        try {
+            related = relatedSongs(song)
+        } catch (e: Exception) {
+            lastError = e
+        }
+        try {
+            sameChannel = channelSongs(ChannelResult("", song.channel, ""))
+                .filter { it.id != song.id }
+        } catch (e: Exception) {
+            lastError = e
+        }
+        val merged = SimilarSongs.merge(song, related, sameChannel)
+        if (merged.isEmpty() && lastError != null) throw lastError
+        Log.i(TAG, "similar '${song.title}': terkait=${related.size}, channel=${sameChannel.size}, gabung=${merged.size}")
+        return merged
+    }
+
     /** Related / mix songs for Campur mode when the queue runs out. */
     fun relatedSongs(song: Song): List<Song> {
         val (source, results) = SearchChain.firstNonEmpty(

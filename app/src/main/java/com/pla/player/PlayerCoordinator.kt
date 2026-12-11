@@ -10,22 +10,28 @@ import androidx.media3.session.MediaController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Shared playback logic for MainActivity and NowPlayingActivity.
+ * Shared playback logic for all screens.
  *
- * Playback paths, in order:
- *  1. The shared MediaController connected to [PlaybackService]
- *     (background playback + media notification) — the primary path.
- *  2. A local ExoPlayer ([FallbackPlayback]) used only when the service
- *     connection has failed completely after all retries, so a tapped
- *     song still produces sound instead of a dead-end message.
+ * Kecepatan lagu berikutnya (keluhan Lutfi 2026-12-11: "lumayan lama
+ * kemunculan lagu selanjutnya"): dulu pemutar hanya memegang SATU media
+ * item, jadi setiap lagu habis aplikasi baru mulai menyelesaikan URL
+ * lagu berikutnya dari nol (jaringan) — jeda itu yang terasa, dan itu
+ * pula sebab tombol Berikutnya hilang dari notifikasi. Sekarang lagu
+ * berikutnya menurut antrean/mode lanjut DISIAPKAN di dalam pemutar
+ * sebagai media item kedua yang siap putar (URL sudah terselesaikan,
+ * ExoPlayer sudah bisa memuat awalnya), termasuk lagu terkait mode
+ * Campur / karya channel yang dicari SEBELUM antrean habis. Perpindahan
+ * otomatis maupun tombol Berikutnya tinggal melompat ke item yang sudah
+ * siap — tanpa menunggu jaringan.
  *
- * When the controller is not connected yet, a tap is QUEUED
- * ([pendingSong]) and executed automatically as soon as the connection
- * arrives; the activity is asked to reconnect via [onNeedReconnect].
+ * Playback paths: MediaController -> PlaybackService (utama), pemutar
+ * lokal FallbackPlayback (cadangan bila service gagal total).
  */
 @androidx.media3.common.util.UnstableApi
 class PlayerCoordinator(
@@ -41,25 +47,36 @@ class PlayerCoordinator(
         private set
 
     private var retriedSongId: String? = null
-
-    /** Song tapped while the controller was still connecting. */
     private var pendingSong: Song? = null
-
-    /** True once the service connection has given up after all retries. */
+    private var pendingLocalUri: String? = null
     private var serviceFailed = false
     private var serviceError: String? = null
-
     private var fallbackListenerAttached = false
-
-    /** Song most recently started (for saving its last position). */
     private var lastPlayedSong: Song? = null
 
+    /** Ids already played from the current queue (repeat avoidance). */
+    private val playedIds = mutableSetOf<String>()
+    private var fetchingMore = false
+
+    /** Lagu berikutnya yang SUDAH disiapkan sebagai media item kedua. */
+    private var preparedNextSongId: String? = null
+    private var preparedForSongId: String? = null
+    private var prepareJob: Job? = null
+
+    private var sleepJob: Job? = null
+
     init {
-        // Kualitas Streaming pilihan pengguna ditanam ke pemilih format.
         YoutubeRepository.streamingQuality = Store.streamingQuality(appContext)
+        // Perintah notifikasi/Bluetooth masuk ke koordinator yang hidup.
+        TransportBridge.handler = { action ->
+            when (action) {
+                TransportBridge.Action.NEXT -> playNext()
+                TransportBridge.Action.PREVIOUS -> playPrevious()
+                TransportBridge.Action.STOP -> stopPlayback()
+            }
+        }
     }
 
-    /** Simpan posisi lagu yang sedang berjalan sebelum pindah lagu / jeda. */
     private fun saveCurrentPosition() {
         val song = lastPlayedSong ?: return
         val pos = activePlayer()?.currentPosition ?: return
@@ -69,18 +86,16 @@ class PlayerCoordinator(
     fun attach(controller: MediaController) {
         this.controller = controller
         controller.addListener(this)
+        applySpeedAndRepeat(controller)
         val pending = pendingSong
         if (pending != null) {
             pendingSong = null
-            playSong(pending)
+            val uri = pendingLocalUri
+            pendingLocalUri = null
+            if (uri != null) playLocal(pending, uri) else playSong(pending)
         }
     }
 
-    /**
-     * Called by PlayerConnection when every connection attempt failed.
-     * A queued tap is rerouted to the local fallback player; future taps
-     * go straight to the fallback instead of dead-ending.
-     */
     fun onServiceConnectionFailed(error: String) {
         serviceFailed = true
         serviceError = error
@@ -88,8 +103,10 @@ class PlayerCoordinator(
         val pending = pendingSong
         if (pending != null) {
             pendingSong = null
+            val uri = pendingLocalUri
+            pendingLocalUri = null
             onStatus("Pemutar latar tidak terhubung ($error). Memutar langsung di aplikasi.")
-            playViaFallback(pending)
+            if (uri != null) playLocal(pending, uri) else playSong(pending)
         }
     }
 
@@ -102,14 +119,35 @@ class PlayerCoordinator(
         QueueManager.current?.let { playSong(it) }
     }
 
+    /** Putar berkas unduhan OFFLINE (tanpa jaringan). */
+    fun playLocal(song: Song, localUri: String) {
+        if (lastPlayedSong != null && lastPlayedSong!!.id != song.id) saveCurrentPosition()
+        val player = activePlayer()
+        if (player == null && !serviceFailed) {
+            pendingSong = song
+            pendingLocalUri = localUri
+            onStatus("Menghubungkan ke pemutar...")
+            onNeedReconnect()
+            return
+        }
+        val target = player ?: FallbackPlayback.get(appContext).also { attachFallbackListener(it) }
+        preparedNextSongId = null
+        preparedForSongId = null
+        target.setMediaItem(mediaItemFor(song, localUri))
+        target.prepare()
+        applySpeedAndRepeat(target)
+        target.play()
+        onPlayed(song, offline = true)
+    }
+
     private fun playSong(song: Song) {
         if (lastPlayedSong != null && lastPlayedSong!!.id != song.id) saveCurrentPosition()
         when {
-            controller != null -> playViaController(song)
-            serviceFailed -> playViaFallback(song)
+            controller != null -> playVia(controller!!, song)
+            serviceFailed -> playVia(
+                FallbackPlayback.get(appContext).also { attachFallbackListener(it) }, song
+            )
             else -> {
-                // Still connecting: queue the tap, nudge a reconnect, and
-                // tell the user honestly what is happening.
                 pendingSong = song
                 onStatus("Menghubungkan ke pemutar...")
                 onNeedReconnect()
@@ -130,35 +168,17 @@ class PlayerCoordinator(
             )
             .build()
 
-    private fun playViaController(song: Song) {
-        val ctrl = controller ?: return
+    private fun playVia(player: Player, song: Song) {
         onStatus("Memuat lagu: ${song.title}")
         scope.launch {
             try {
                 val url = withContext(Dispatchers.IO) { YoutubeRepository.resolveAudioUrl(song) }
-                ctrl.setMediaItem(mediaItemFor(song, url))
-                ctrl.prepare()
-                resumePosition(song)?.let { ctrl.seekTo(it) }
-                ctrl.play()
-                onPlayed(song)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                onStatus("Gagal memutar lagu. ${e.message ?: "Periksa koneksi internet."}")
-            }
-        }
-    }
-
-    private fun playViaFallback(song: Song) {
-        onStatus("Memuat lagu: ${song.title}")
-        scope.launch {
-            try {
-                val url = withContext(Dispatchers.IO) { YoutubeRepository.resolveAudioUrl(song) }
-                val player = FallbackPlayback.get(appContext)
-                attachFallbackListener(player)
+                preparedNextSongId = null
+                preparedForSongId = null
                 player.setMediaItem(mediaItemFor(song, url))
                 player.prepare()
                 resumePosition(song)?.let { player.seekTo(it) }
+                applySpeedAndRepeat(player)
                 player.play()
                 onPlayed(song)
             } catch (e: CancellationException) {
@@ -169,40 +189,175 @@ class PlayerCoordinator(
         }
     }
 
-    /** Posisi lanjut bila saklar "Ingat posisi terakhir lagu" hidup & posisi tersimpan cukup berarti. */
     private fun resumePosition(song: Song): Long? {
         val pos = Store.lastPosition(appContext, song.id)
         return if (pos > 5_000L) pos else null
     }
 
-    /**
-     * Pra-muat lagu berikutnya (resolusi URL masuk cache resolusi)
-     * menurut antrean / mode lanjut aktif, supaya perpindahan lagu
-     * tidak menunggu dari nol — bagian dari paket tahan sinyal jelek.
-     */
-    private fun prefetchNext() {
-        val queue = QueueManager.queue
-        val curIdx = QueueManager.currentIndex
-        if (queue.isEmpty() || curIdx < 0) return
-        val nextIdx = when (Store.nextMode(appContext)) {
-            NextMode.CHANNEL -> NextPlanner.channelNext(queue, curIdx, playedIds)
-            NextMode.SHUFFLE -> -1 // acak tidak bisa dipra-muat dengan pasti
-            NextMode.MIX -> NextPlanner.sequentialNext(queue.size, curIdx)
+    /** Kecepatan + mode ulang tersimpan diterapkan ke pemutar aktif. */
+    fun applySpeedAndRepeat(player: Player? = activePlayer()) {
+        val p = player ?: return
+        try {
+            p.setPlaybackSpeed(Store.playbackSpeed(appContext))
+        } catch (_: Exception) {
         }
-        val next = queue.getOrNull(nextIdx) ?: return
-        scope.launch {
-            withContext(Dispatchers.IO) { YoutubeRepository.prefetch(next) }
+        try {
+            p.repeatMode = if (Store.repeatMode(appContext) == RepeatMode.ONE) {
+                Player.REPEAT_MODE_ONE
+            } else {
+                Player.REPEAT_MODE_OFF
+            }
+        } catch (_: Exception) {
         }
     }
 
-    private fun onPlayed(song: Song) {
+    fun setPlaybackSpeed(speed: Float) {
+        Store.setPlaybackSpeed(appContext, speed)
+        applySpeedAndRepeat()
+    }
+
+    fun setRepeatMode(mode: RepeatMode) {
+        Store.setRepeatMode(appContext, mode)
+        applySpeedAndRepeat()
+        // Ulang Semua di ujung antrean butuh item bungkus disiapkan.
+        prepareNextItem()
+    }
+
+    // ------------------------------------------------------------ timer tidur
+
+    /** Mulai/ubah timer tidur; 0 = mati. Berhenti halus = jeda + status. */
+    fun setSleepTimer(minutes: Int) {
+        sleepJob?.cancel()
+        SleepTimer.start(minutes)
+        if (minutes <= 0) {
+            onStatus("Timer tidur mati.")
+            return
+        }
+        onStatus("Timer tidur hidup: lagu berhenti dalam $minutes menit.")
+        sleepJob = scope.launch {
+            delay(minutes * 60_000L)
+            if (!SleepTimer.isActive()) {
+                saveCurrentPosition()
+                activePlayer()?.pause()
+                onStatus("Timer tidur habis. Lagu dijeda.")
+                onPlaybackStateChanged()
+            }
+        }
+    }
+
+    private fun onPlayed(song: Song, offline: Boolean = false) {
         lastPlayedSong = song
         playedIds.add(song.id)
         Store.addToHistory(appContext, song)
-        prefetchNext()
         retriedSongId = null
         onSongStarted(song)
-        onStatus("Memutar: ${song.title}, oleh ${song.channel}")
+        onStatus(
+            if (offline) "Memutar offline: ${song.title}, oleh ${song.channel}"
+            else "Memutar: ${song.title}, oleh ${song.channel}"
+        )
+        if (!offline) prepareNextItem()
+    }
+
+    // ------------------------------------------- menyiapkan lagu berikutnya
+
+    /**
+     * Indeks lagu berikutnya menurut mode lanjut + mode ulang, dari
+     * antrean yang ada. -1 = belum ada di antrean (perlu dicari dulu:
+     * terkait Campur / karya channel).
+     */
+    private fun plannedNextIndex(): Int {
+        val queue = QueueManager.queue
+        val curIdx = QueueManager.currentIndex
+        if (queue.isEmpty() || curIdx < 0) return -1
+        val wrap = RepeatPlanner.wrapIndex(queue.size, curIdx, Store.repeatMode(appContext))
+        if (wrap != -1) return wrap
+        return when (Store.nextMode(appContext)) {
+            NextMode.SHUFFLE -> {
+                val played = if (queue.all { it.id in playedIds }) {
+                    playedIds - (QueueManager.current?.id ?: "")
+                } else playedIds
+                NextPlanner.shuffleNext(queue, curIdx, played)
+            }
+            NextMode.CHANNEL -> NextPlanner.channelNext(queue, curIdx, playedIds)
+            NextMode.MIX -> NextPlanner.sequentialNext(queue.size, curIdx)
+        }
+    }
+
+    /**
+     * Siapkan lagu berikutnya sebagai media item kedua yang siap putar.
+     * Bila antrean habis (Campur/Channel), lagu lanjutan dicari SEKARANG
+     * selagi lagu berjalan — bukan sesudah lagu habis. Antrean berubah
+     * (Putar Berikutnya/Tambah/Hapus) -> panggil lagi lewat
+     * [refreshPreparedNext].
+     */
+    fun prepareNextItem() {
+        val player = activePlayer() ?: return
+        val current = QueueManager.current ?: return
+        prepareJob?.cancel()
+        prepareJob = scope.launch {
+            try {
+                var nextIdx = plannedNextIndex()
+                if (nextIdx == -1) {
+                    nextIdx = fetchContinuationEarly(current) ?: return@launch
+                }
+                val next = QueueManager.queue.getOrNull(nextIdx) ?: return@launch
+                if (next.id == current.id) return@launch
+                if (preparedNextSongId == next.id && preparedForSongId == current.id) return@launch
+                val url = withContext(Dispatchers.IO) { YoutubeRepository.resolveAudioUrl(next) }
+                // Lagu berjalan sudah berganti selagi menyelesaikan URL?
+                if (QueueManager.current?.id != current.id) return@launch
+                val p = activePlayer() ?: return@launch
+                // Buang item siap lama (selain yang sedang diputar).
+                while (p.mediaItemCount > 1) {
+                    p.removeMediaItem(p.mediaItemCount - 1)
+                }
+                p.addMediaItem(mediaItemFor(next, url))
+                preparedNextSongId = next.id
+                preparedForSongId = current.id
+                Log.i(PlayerConnection.TAG, "Lagu berikutnya siap: '${next.title}'")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.i(PlayerConnection.TAG, "Menyiapkan lagu berikutnya gagal: ${e.message}")
+            }
+        }
+    }
+
+    /** Antrean berubah dari UI: siapkan ulang lagu berikutnya. */
+    fun refreshPreparedNext() {
+        preparedNextSongId = null
+        preparedForSongId = null
+        prepareNextItem()
+    }
+
+    /**
+     * Antrean habis: cari lagu lanjutan lebih awal (terkait untuk
+     * Campur, karya channel untuk mode Channel), tambahkan ke antrean,
+     * kembalikan indeks pertamanya. Acak tidak mencari keluar antrean.
+     */
+    private suspend fun fetchContinuationEarly(current: Song): Int? {
+        if (fetchingMore) return null
+        val mode = Store.nextMode(appContext)
+        if (mode == NextMode.SHUFFLE) return null
+        fetchingMore = true
+        return try {
+            val more = withContext(Dispatchers.IO) {
+                if (mode == NextMode.CHANNEL) {
+                    YoutubeRepository.channelSongs(ChannelResult("", current.channel, ""))
+                } else {
+                    YoutubeRepository.relatedSongs(current)
+                }
+            }
+            val start = QueueManager.appendSongs(more)
+            if (start != -1) start else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.i(PlayerConnection.TAG, "Cari lagu lanjutan awal gagal: ${e.message}")
+            null
+        } finally {
+            fetchingMore = false
+        }
     }
 
     private fun attachFallbackListener(player: Player) {
@@ -210,11 +365,11 @@ class PlayerCoordinator(
         fallbackListenerAttached = true
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
-                    QueueManager.current?.let { Store.clearLastPosition(appContext, it.id) }
-                    playNext()
-                }
-                this@PlayerCoordinator.onPlaybackStateChanged()
+                this@PlayerCoordinator.onPlaybackStateChanged(playbackState)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                this@PlayerCoordinator.onMediaItemTransition(mediaItem, reason)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -227,7 +382,7 @@ class PlayerCoordinator(
         })
     }
 
-    // --- Transport controls: controller first, fallback player second. ---
+    // --- Transport controls ---
 
     private fun activePlayer(): Player? = controller ?: FallbackPlayback.peek()
 
@@ -243,7 +398,6 @@ class PlayerCoordinator(
 
     fun togglePlayPause() {
         val player = activePlayer() ?: run {
-            // Nothing connected yet: re-try connecting a queued/current song.
             QueueManager.current?.let { playSong(it) }
             return
         }
@@ -254,47 +408,62 @@ class PlayerCoordinator(
         onPlaybackStateChanged()
     }
 
-    fun playNext() {
-        advance()
+    /** Berhenti sungguhan (tombol Stop Bluetooth/notifikasi). */
+    fun stopPlayback() {
+        saveCurrentPosition()
+        activePlayer()?.stop()
+        onStatus("Pemutaran dihentikan.")
+        onPlaybackStateChanged()
     }
 
-    /** Ids already played from the current queue (repeat avoidance). */
-    private val playedIds = mutableSetOf<String>()
-    private var fetchingMore = false
+    fun playNext() {
+        // Item berikutnya sudah siap di pemutar: lompat seketika,
+        // tanpa menunggu penyelesaian URL dari jaringan.
+        val player = activePlayer()
+        val preparedId = preparedNextSongId
+        if (player != null && preparedId != null && player.mediaItemCount > 1 &&
+            player.getMediaItemAt(player.currentMediaItemIndex + 1).mediaId == preparedId
+        ) {
+            saveCurrentPosition()
+            player.seekToNextMediaItem()
+            player.play()
+            return
+        }
+        advance(manual = true)
+    }
 
     /**
-     * Advance according to the persisted continuation mode
-     * (Campur / Berdasarkan Channel / Acak). Used BOTH by the Next
-     * button and by STATE_ENDED auto-advance, so they always agree.
+     * Advance menurut mode lanjut (Campur/Channel/Acak) + mode ulang.
+     * Dipakai tombol Berikutnya (manual) dan akhir lagu (otomatis)
+     * bila item siap tidak ada.
      */
-    private fun advance() {
+    private fun advance(manual: Boolean) {
         val queue = QueueManager.queue
-        val curIdx = QueueManager.currentIndex
         val cur = QueueManager.current
         if (queue.isEmpty() || cur == null) {
             onStatus("Tidak ada lagu berikutnya.")
             return
         }
+        if (!manual && RepeatPlanner.shouldRepeatOne(Store.repeatMode(appContext), manual)) {
+            // REPEAT_MODE_ONE pemutar biasanya menangani ini; jaring aman.
+            playIndex(QueueManager.currentIndex)
+            return
+        }
+        val idx = plannedNextIndex()
+        if (idx != -1) {
+            if (idx == 0 && QueueManager.currentIndex == queue.size - 1) {
+                playedIds.clear()
+            }
+            playIndex(idx)
+            return
+        }
         when (Store.nextMode(appContext)) {
-            NextMode.SHUFFLE -> {
-                // New round once everything has been played.
-                if (queue.all { it.id in playedIds }) playedIds.clear()
-                val idx = NextPlanner.shuffleNext(queue, curIdx, playedIds)
-                if (idx == -1) onStatus("Tidak ada lagu berikutnya.")
-                else playIndex(idx)
-            }
-            NextMode.CHANNEL -> {
-                val idx = NextPlanner.channelNext(queue, curIdx, playedIds)
-                if (idx != -1) playIndex(idx) else fetchMoreFromChannel(cur)
-            }
-            NextMode.MIX -> {
-                val idx = NextPlanner.sequentialNext(queue.size, curIdx)
-                if (idx != -1) playIndex(idx) else fetchRelated(cur)
-            }
+            NextMode.SHUFFLE -> onStatus("Tidak ada lagu berikutnya.")
+            NextMode.CHANNEL -> fetchMoreFromChannel(cur)
+            NextMode.MIX -> fetchRelated(cur)
         }
     }
 
-    /** CHANNEL mode, queue has no more of this channel: fetch more. */
     private fun fetchMoreFromChannel(cur: Song) {
         if (fetchingMore) return
         fetchingMore = true
@@ -308,7 +477,6 @@ class PlayerCoordinator(
                 if (start != -1) {
                     playIndex(start)
                 } else {
-                    // Honest fallback to Campur — never a silent stop.
                     onStatus("Tidak ada lagi lagu dari channel ${cur.channel}. Beralih ke mode Campur.")
                     val idx = NextPlanner.sequentialNext(QueueManager.queue.size, QueueManager.currentIndex)
                     if (idx != -1) playIndex(idx) else fetchRelated(cur)
@@ -323,7 +491,6 @@ class PlayerCoordinator(
         }
     }
 
-    /** MIX mode at the end of the queue: fetch related songs and go on. */
     private fun fetchRelated(cur: Song) {
         if (fetchingMore) return
         fetchingMore = true
@@ -350,37 +517,58 @@ class PlayerCoordinator(
     fun playPrevious() {
         val prev = QueueManager.previousIndex()
         if (prev == -1) {
-            onStatus("Tidak ada lagu sebelumnya.")
+            // Seperti aplikasi profesional: di lagu pertama, Sebelumnya
+            // mengulang lagu ini dari awal.
+            val player = activePlayer()
+            if (player != null && QueueManager.current != null) {
+                player.seekTo(0)
+                player.play()
+                onStatus("Mengulang dari awal: ${QueueManager.current!!.title}")
+            } else {
+                onStatus("Tidak ada lagu sebelumnya.")
+            }
             return
         }
         playIndex(prev)
     }
 
-    // --- MediaController listener (service path). ---
+    // --- Listener pemutar (service & fallback berbagi jalur ini) ---
+
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        // Perpindahan ke item yang sudah disiapkan (otomatis habis lagu
+        // atau tombol Berikutnya): samakan antrean + catat riwayat +
+        // siapkan lagu sesudahnya.
+        val newId = mediaItem?.mediaId ?: return
+        val current = QueueManager.current
+        if (current != null && current.id == newId) return
+        val idx = QueueManager.queue.indexOfFirst { it.id == newId }
+        if (idx < 0) return
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) return
+        val song = QueueManager.select(idx) ?: return
+        preparedNextSongId = null
+        preparedForSongId = null
+        onPlayed(song)
+        onPlaybackStateChanged()
+    }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_ENDED) {
-            // Lagu selesai penuh: posisi tersimpan dibersihkan agar
-            // putar berikutnya mulai dari awal.
             QueueManager.current?.let { Store.clearLastPosition(appContext, it.id) }
-            playNext()
+            // Item siap membuat pemutar berpindah sendiri (tidak ENDED);
+            // ENDED berarti tidak ada item siap -> jalur lama.
+            if (preparedNextSongId == null) advance(manual = false)
         }
         if (playbackState == Player.STATE_BUFFERING) watchForLongBuffering()
         onPlaybackStateChanged()
     }
 
-    /**
-     * Kejujuran sinyal: bila buffering berlangsung lama (>15 detik),
-     * status menyebut menunggu jaringan — aplikasi TIDAK mengklaim
-     * anti-buffering; streaming memang tetap butuh internet.
-     */
     private var bufferingWatchSongId: String? = null
     private fun watchForLongBuffering() {
         val song = QueueManager.current ?: return
         if (bufferingWatchSongId == song.id) return
         bufferingWatchSongId = song.id
         scope.launch {
-            kotlinx.coroutines.delay(15_000)
+            delay(15_000)
             val player = activePlayer()
             if (player != null && player.playbackState == Player.STATE_BUFFERING &&
                 QueueManager.current?.id == song.id
@@ -402,11 +590,10 @@ class PlayerCoordinator(
     private fun handleStreamError() {
         val song = QueueManager.current
         if (song != null && retriedSongId != song.id) {
-            // Stream URLs expire; drop the cached URL and try once more.
             retriedSongId = song.id
             YoutubeRepository.clearCachedStream(song)
             onStatus("Aliran lagu terputus, mencoba memuat ulang.")
-            if (controller != null) playViaController(song) else playViaFallback(song)
+            playSong(song)
         } else {
             onStatus("Gagal memutar lagu. Aliran mungkin sudah kedaluwarsa atau koneksi bermasalah.")
         }

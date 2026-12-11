@@ -32,6 +32,22 @@
             android:label="@string/now_playing_title" />
 
         <activity
+            android:name=".SearchActivity"
+            android:exported="false"
+            android:label="Pencarian"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <activity
+            android:name=".QueueActivity"
+            android:exported="false"
+            android:label="Antrean" />
+
+        <activity
+            android:name=".DownloadsActivity"
+            android:exported="false"
+            android:label="Unduhan" />
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="Pengaturan" />

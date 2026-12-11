@@ -1,5 +1,8 @@
 package com.pla.player
 
+import android.app.AlertDialog
+import android.content.Intent
+import android.media.audiofx.AudioEffect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -8,11 +11,23 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** Full Now Playing screen: big artwork, seek bar, prev/play/next, favorite. */
+/**
+ * Layar Sedang Diputar: gambar besar, geser posisi (terbaca manusiawi
+ * menit:detik), Sebelumnya/Putar/Berikutnya, Playlist, mode lanjut,
+ * mode ulang, timer tidur, kecepatan putar, equalizer sistem, antrean,
+ * dan di bawahnya DAFTAR LAGU SERUPA (terkait judul/genre + channel
+ * yang sama) yang bisa diketuk langsung untuk diputar.
+ */
 class NowPlayingActivity : PlaBaseActivity() {
 
     private lateinit var titleText: TextView
@@ -24,7 +39,14 @@ class NowPlayingActivity : PlaBaseActivity() {
     private lateinit var playPause: ImageButton
     private lateinit var favoriteBtn: Button
     private lateinit var modeBtn: Button
+    private lateinit var repeatBtn: Button
+    private lateinit var sleepBtn: Button
+    private lateinit var speedBtn: Button
     private lateinit var statusText: TextView
+    private lateinit var similarAdapter: SongAdapter
+    private var similarSongs: List<Song> = emptyList()
+    private var similarJob: Job? = null
+    private var similarForSongId: String? = null
 
     private var connection: PlayerConnection? = null
     private lateinit var coordinator: PlayerCoordinator
@@ -49,19 +71,58 @@ class NowPlayingActivity : PlaBaseActivity() {
         elapsed = findViewById(R.id.npElapsed)
         duration = findViewById(R.id.npDuration)
         playPause = findViewById(R.id.npPlayPause)
-        // Tombol putar mengikuti warna keseluruhan pilihan pengguna.
         playPause.backgroundTintList =
             android.content.res.ColorStateList.valueOf(Store.accentColor(this).colorInt)
         favoriteBtn = findViewById(R.id.npFavorite)
         modeBtn = findViewById(R.id.npMode)
+        repeatBtn = findViewById(R.id.npRepeat)
+        sleepBtn = findViewById(R.id.npSleep)
+        speedBtn = findViewById(R.id.npSpeed)
         statusText = findViewById(R.id.npStatus)
         refreshModeButton()
+        refreshRepeatButton()
+        refreshSleepButton()
+        refreshSpeedButton()
         modeBtn.setOnClickListener {
             val next = NextMode.next(Store.nextMode(this))
             Store.setNextMode(this, next)
             refreshModeButton()
+            coordinator.refreshPreparedNext()
             statusText.text = "Mode lanjut diganti: ${next.label}."
         }
+        repeatBtn.setOnClickListener {
+            val next = RepeatMode.next(Store.repeatMode(this))
+            coordinator.setRepeatMode(next)
+            refreshRepeatButton()
+            statusText.text = "Mode ulang: ${next.label}."
+        }
+        sleepBtn.setOnClickListener { showSleepChooser() }
+        speedBtn.setOnClickListener { showSpeedChooser() }
+        findViewById<Button>(R.id.npQueue).setOnClickListener {
+            startActivity(Intent(this, QueueActivity::class.java))
+        }
+        findViewById<Button>(R.id.npEqualizer).setOnClickListener { openEqualizer() }
+
+        similarAdapter = SongAdapter(
+            items = emptyList(),
+            onSongClick = { song -> playSimilar(song) },
+            onChannelClick = {},
+            onMoreClick = { song ->
+                SongMenu.show(
+                    activity = this,
+                    song = song,
+                    coordinator = coordinator,
+                    onStatus = { statusText.text = it },
+                    onDownload = { downloadSong(it) },
+                    onPlaylistChanged = { similarAdapter.refreshSong(song) }
+                )
+            },
+            onFavoriteClick = { song -> onSimilarFavorite(song) },
+            isFavorite = { song -> Store.isInActivePlaylist(this, song) }
+        )
+        val similarList = findViewById<RecyclerView>(R.id.npSimilarList)
+        similarList.layoutManager = LinearLayoutManager(this)
+        similarList.adapter = similarAdapter
 
         coordinator = PlayerCoordinator(
             appContext = applicationContext,
@@ -86,18 +147,26 @@ class NowPlayingActivity : PlaBaseActivity() {
         findViewById<ImageButton>(R.id.npPrev).setOnClickListener { coordinator.playPrevious() }
         favoriteBtn.setOnClickListener {
             val song = QueueManager.current ?: return@setOnClickListener
-            val nowFavorite = Store.toggleFavorite(this, song)
-            statusText.text = if (nowFavorite) "Ditambahkan ke Playlist: ${song.title}" else "Dihapus dari Playlist: ${song.title}"
+            val nowFavorite = Store.toggleActivePlaylist(this, song)
+            val name = Store.activePlaylist(this).name
+            statusText.text =
+                if (nowFavorite) "Ditambahkan ke Playlist $name: ${song.title}"
+                else "Dihapus dari Playlist $name: ${song.title}"
             refreshFavoriteButton()
         }
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) elapsed.text = Song.formatDuration(progress / 1000L)
+                if (fromUser) {
+                    elapsed.text = Song.formatDuration(progress / 1000L)
+                    updateSeekDescription(progress.toLong(), seek.max.toLong())
+                }
             }
             override fun onStartTrackingTouch(sb: SeekBar?) { seeking = true }
             override fun onStopTrackingTouch(sb: SeekBar?) {
                 seeking = false
                 coordinator.seekTo((sb?.progress ?: 0).toLong())
+                statusText.text =
+                    "Posisi dipindah ke ${humanTime((sb?.progress ?: 0).toLong())}."
             }
         })
 
@@ -117,17 +186,96 @@ class NowPlayingActivity : PlaBaseActivity() {
             titleText.text = "Belum ada lagu yang diputar"
             channelText.text = ""
             boundSongId = null
+            similarSongs = emptyList()
+            similarAdapter.submit(emptyList())
+            statusText.text = "Belum ada lagu. Kembali ke Beranda, cari lagu, lalu putar."
             return
         }
         boundSongId = song.id
         titleText.text = song.title
         channelText.text = song.channel
-        if (song.thumbnailUrl.isNotBlank()) thumb.load(song.thumbnailUrl)
+        if (song.thumbnailUrl.isNotBlank()) thumb.load(song.thumbnailUrl) { crossfade(false) }
         duration.text = Song.formatDuration(song.durationSeconds)
         seek.max = (song.durationSeconds * 1000).toInt().coerceAtLeast(0)
+        updateSeekDescription(coordinator.currentPositionMs(), seek.max.toLong())
         refreshFavoriteButton()
         refreshPlayPauseIcon()
+        loadSimilar(song)
     }
+
+    // --------------------------------------------------------- lagu serupa
+
+    /**
+     * Muat lagu serupa di latar; lagu berjalan tidak terganggu.
+     * Gagal = status jujur, bukan daftar kosong yang diam.
+     */
+    private fun loadSimilar(song: Song) {
+        if (similarForSongId == song.id && similarSongs.isNotEmpty()) return
+        similarForSongId = song.id
+        similarSongs = emptyList()
+        similarAdapter.submit(emptyList())
+        statusText.text = "Memuat lagu serupa untuk: ${song.title}"
+        similarJob?.cancel()
+        similarJob = lifecycleScope.launch {
+            try {
+                val similar = withContext(Dispatchers.IO) {
+                    similarFetcherOverride?.invoke(song)
+                        ?: YoutubeRepository.similarSongs(song)
+                }
+                if (QueueManager.current?.id != song.id) return@launch
+                similarSongs = similar
+                similarAdapter.submit(similar.map { RowItem.SongRow(it) })
+                statusText.text = if (similar.isEmpty()) {
+                    "Belum ada lagu serupa untuk lagu ini. Mode lanjut tetap mencari lagu berikutnya saat lagu habis."
+                } else {
+                    "Lagu serupa: ${similar.size} lagu di bawah. Ketuk satu untuk langsung memutarnya."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (QueueManager.current?.id == song.id) {
+                    statusText.text =
+                        "Gagal memuat lagu serupa. Periksa internet, lagu yang berjalan tidak terganggu. (${e.message ?: "kesalahan tidak diketahui"})"
+                }
+            }
+        }
+    }
+
+    private fun playSimilar(song: Song) {
+        val index = similarSongs.indexOfFirst { it.id == song.id }
+        if (index < 0) return
+        // Antrean mengikuti daftar lagu serupa ini.
+        QueueManager.setQueue(similarSongs)
+        coordinator.playIndex(index)
+    }
+
+    private fun onSimilarFavorite(song: Song) {
+        val now = Store.toggleActivePlaylist(this, song)
+        val name = Store.activePlaylist(this).name
+        statusText.text =
+            if (now) "Ditambahkan ke Playlist $name: ${song.title}"
+            else "Dihapus dari Playlist $name: ${song.title}"
+        similarAdapter.refreshSong(song)
+    }
+
+    private fun downloadSong(song: Song) {
+        statusText.text = "Menyiapkan unduhan audio: ${song.title}"
+        lifecycleScope.launch {
+            try {
+                val stream = withContext(Dispatchers.IO) { YoutubeRepository.resolveAudioStream(song) }
+                val plan = AudioDownloader.plan(song, stream, Store.downloadFolder(this@NowPlayingActivity))
+                val id = AudioDownloader.enqueue(this@NowPlayingActivity, plan)
+                Store.recordDownload(this@NowPlayingActivity, song, plan.fileName, id)
+                statusText.text =
+                    "Mengunduh audio: ${song.title}. Berkas ${plan.fileName} tersimpan di halaman Unduhan."
+            } catch (e: Exception) {
+                statusText.text =
+                    "Unduhan gagal: ${song.title}. ${e.message ?: "Periksa koneksi internet lalu coba lagi."}"
+            }
+        }
+    }
+
+    // ------------------------------------------- ulang / timer / kecepatan
 
     private fun refreshModeButton() {
         val mode = Store.nextMode(this)
@@ -136,9 +284,84 @@ class NowPlayingActivity : PlaBaseActivity() {
             "Mode lanjut saat ini: ${mode.label}. Ketuk dua kali untuk mengganti mode lanjut."
     }
 
+    private fun refreshRepeatButton() {
+        val mode = Store.repeatMode(this)
+        repeatBtn.text = "Ulang: ${mode.label}"
+        repeatBtn.contentDescription =
+            "Mode ulang saat ini: ${mode.label}. Ketuk dua kali untuk mengganti: Mati, Ulang Semua, Ulang Satu Lagu."
+    }
+
+    private fun refreshSleepButton() {
+        sleepBtn.text = if (SleepTimer.isActive()) "Timer: Hidup" else "Timer Tidur"
+        sleepBtn.contentDescription = "${SleepTimer.label()}. Ketuk dua kali untuk memilih lama timer tidur."
+    }
+
+    private fun showSleepChooser() {
+        val labels = listOf("Mati") + SleepTimer.OPTIONS_MINUTES.map { "$it menit" }
+        AlertDialog.Builder(this)
+            .setTitle("Timer Tidur")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val minutes = if (which == 0) 0 else SleepTimer.OPTIONS_MINUTES[which - 1]
+                coordinator.setSleepTimer(minutes)
+                refreshSleepButton()
+            }
+            .show()
+    }
+
+    private fun speedLabel(speed: Float): String =
+        if (speed == 1.0f) "1x" else "${speed.toString().replace('.', ',')}x"
+
+    private fun refreshSpeedButton() {
+        val speed = Store.playbackSpeed(this)
+        speedBtn.text = "Kecepatan: ${speedLabel(speed)}"
+        speedBtn.contentDescription =
+            "Kecepatan putar saat ini: ${speedLabel(speed)}. Ketuk dua kali untuk memilih kecepatan."
+    }
+
+    private fun showSpeedChooser() {
+        val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+        val current = Store.playbackSpeed(this)
+        AlertDialog.Builder(this)
+            .setTitle("Kecepatan Putar")
+            .setSingleChoiceItems(
+                speeds.map { speedLabel(it) }.toTypedArray(),
+                speeds.indexOfFirst { it == current }.coerceAtLeast(0)
+            ) { dialog, which ->
+                coordinator.setPlaybackSpeed(speeds[which])
+                dialog.dismiss()
+                refreshSpeedButton()
+                statusText.text = "Kecepatan putar diganti: ${speedLabel(speeds[which])}."
+            }
+            .show()
+    }
+
+    /** Equalizer sistem Android; jujur bila perangkat tidak menyediakannya. */
+    private fun openEqualizer() {
+        val sessionId = TransportBridge.audioSessionId
+        val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+            putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+            putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+            putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+        }
+        if (sessionId == 0 || intent.resolveActivity(packageManager) == null) {
+            statusText.text =
+                "Perangkat ini tidak menyediakan equalizer sistem untuk aplikasi ini. " +
+                    "Pengaturan suara bisa dicoba dari Pengaturan suara HP."
+            return
+        }
+        try {
+            startActivityForResult(intent, REQUEST_EQUALIZER)
+            statusText.text = "Membuka equalizer sistem."
+        } catch (e: Exception) {
+            statusText.text = "Equalizer sistem tidak bisa dibuka di perangkat ini."
+        }
+    }
+
+    // --------------------------------------------------------------- tampilan
+
     private fun refreshFavoriteButton() {
         val song = QueueManager.current
-        val fav = song != null && Store.isFavorite(this, song)
+        val fav = song != null && Store.isInActivePlaylist(this, song)
         val label = if (fav) getString(R.string.favorite_remove) else getString(R.string.favorite_add)
         favoriteBtn.text = label
         favoriteBtn.contentDescription = label
@@ -150,6 +373,20 @@ class NowPlayingActivity : PlaBaseActivity() {
         playPause.contentDescription = if (playing) getString(R.string.pause) else getString(R.string.play)
     }
 
+    /** "3 menit 25 detik" — terbaca manusiawi oleh pembaca layar. */
+    private fun humanTime(ms: Long): String {
+        val totalSeconds = (ms / 1000).coerceAtLeast(0)
+        val minutes = totalSeconds / 60
+        val seconds = totalSeconds % 60
+        return if (minutes > 0) "$minutes menit $seconds detik" else "$seconds detik"
+    }
+
+    private fun updateSeekDescription(positionMs: Long, durationMs: Long) {
+        seek.contentDescription =
+            "Posisi lagu: ${humanTime(positionMs)} dari ${humanTime(durationMs)}. " +
+                "Geser untuk memindah posisi."
+    }
+
     private fun updateProgress() {
         if (!seeking) {
             val pos = coordinator.currentPositionMs()
@@ -158,10 +395,12 @@ class NowPlayingActivity : PlaBaseActivity() {
                 if (seek.max <= 0 || dur > 0) seek.max = dur.toInt()
                 seek.progress = pos.toInt().coerceIn(0, seek.max.coerceAtLeast(0))
                 elapsed.text = Song.formatDuration(pos / 1000)
+                updateSeekDescription(pos, seek.max.toLong())
             }
             if (dur > 0) duration.text = Song.formatDuration(dur / 1000)
         }
         refreshPlayPauseIcon()
+        refreshSleepButton()
     }
 
     override fun onStart() {
@@ -178,5 +417,12 @@ class NowPlayingActivity : PlaBaseActivity() {
         connection?.release()
         connection = null
         super.onDestroy()
+    }
+
+    companion object {
+        private const val REQUEST_EQUALIZER = 2001
+
+        /** Pengait tes lagu serupa (Robolectric tanpa jaringan). */
+        var similarFetcherOverride: ((Song) -> List<Song>)? = null
     }
 }

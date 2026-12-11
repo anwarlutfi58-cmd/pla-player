@@ -8,13 +8,13 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
 /**
- * Search-history suggestion rows (seperti YouTube): one row announces
- * "Pencarian sebelumnya: [kata]. Ketuk dua kali untuk mencari lagi.",
- * with a separate delete button labelled
- * "Hapus pencarian sebelumnya: [kata]".
+ * Baris saran pencarian seperti YouTube: riwayat lokal ("Pencarian
+ * sebelumnya: ...", ada tombol hapus sendiri) dan saran online
+ * ("Saran pencarian: ...", tanpa tombol hapus). Satu baris = satu
+ * pengumuman pembaca layar utuh; ketuk = langsung mencari.
  */
 class SuggestionAdapter(
-    private var terms: List<String>,
+    private var items: List<SuggestionItem>,
     private val onClick: (String) -> Unit,
     private val onDelete: (String) -> Unit
 ) : RecyclerView.Adapter<SuggestionAdapter.Holder>() {
@@ -31,19 +31,27 @@ class SuggestionAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val term = terms[position]
-        holder.text.text = term
-        holder.itemView.contentDescription =
-            "Pencarian sebelumnya: $term. Ketuk dua kali untuk mencari lagi."
-        holder.itemView.setOnClickListener { onClick(term) }
-        holder.deleteBtn.contentDescription = "Hapus pencarian sebelumnya: $term"
-        holder.deleteBtn.setOnClickListener { onDelete(term) }
+        val item = items[position]
+        holder.text.text = item.term
+        holder.itemView.contentDescription = item.announcement()
+        holder.itemView.setOnClickListener { onClick(item.term) }
+        if (item.fromHistory) {
+            holder.deleteBtn.visibility = View.VISIBLE
+            holder.deleteBtn.contentDescription =
+                "Hapus pencarian sebelumnya: ${item.term}"
+            holder.deleteBtn.setOnClickListener { onDelete(item.term) }
+        } else {
+            holder.deleteBtn.visibility = View.GONE
+            holder.deleteBtn.setOnClickListener(null)
+        }
     }
 
-    override fun getItemCount(): Int = terms.size
+    override fun getItemCount(): Int = items.size
 
-    fun submit(newTerms: List<String>) {
-        terms = newTerms
+    fun currentItems(): List<SuggestionItem> = items
+
+    fun submit(newItems: List<SuggestionItem>) {
+        items = newItems
         notifyDataSetChanged()
     }
 }

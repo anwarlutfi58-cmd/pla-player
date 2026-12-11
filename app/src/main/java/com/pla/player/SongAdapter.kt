@@ -14,6 +14,9 @@ import coil.load
 sealed class RowItem {
     data class ChannelRow(val channel: ChannelResult) : RowItem()
     data class SongRow(val song: Song) : RowItem()
+
+    /** Baris ujung daftar saat hasil lanjutan sedang dimuat. */
+    object LoadingRow : RowItem()
 }
 
 /**
@@ -47,6 +50,8 @@ class SongAdapter(
         val moreBtn: ImageButton = view.findViewById(R.id.rowMore)
     }
 
+    class LoadingHolder(view: View) : RecyclerView.ViewHolder(view)
+
     class ChannelHolder(view: View) : RecyclerView.ViewHolder(view) {
         val thumb: ImageView = view.findViewById(R.id.channelThumb)
         val name: TextView = view.findViewById(R.id.channelName)
@@ -55,14 +60,15 @@ class SongAdapter(
     override fun getItemViewType(position: Int): Int = when (items[position]) {
         is RowItem.ChannelRow -> TYPE_CHANNEL
         is RowItem.SongRow -> TYPE_SONG
+        is RowItem.LoadingRow -> TYPE_LOADING
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
-        return if (viewType == TYPE_CHANNEL) {
-            ChannelHolder(inflater.inflate(R.layout.item_channel, parent, false))
-        } else {
-            SongHolder(inflater.inflate(R.layout.item_song, parent, false))
+        return when (viewType) {
+            TYPE_CHANNEL -> ChannelHolder(inflater.inflate(R.layout.item_channel, parent, false))
+            TYPE_LOADING -> LoadingHolder(inflater.inflate(R.layout.item_loading, parent, false))
+            else -> SongHolder(inflater.inflate(R.layout.item_song, parent, false))
         }
     }
 
@@ -70,6 +76,10 @@ class SongAdapter(
         when (val item = items[position]) {
             is RowItem.ChannelRow -> bindChannel(holder as ChannelHolder, item.channel)
             is RowItem.SongRow -> bindSong(holder as SongHolder, item.song)
+            is RowItem.LoadingRow -> {
+                holder.itemView.contentDescription =
+                    "Memuat lagi hasil pencarian. Tunggu sebentar."
+            }
         }
     }
 
@@ -130,5 +140,6 @@ class SongAdapter(
     companion object {
         private const val TYPE_SONG = 0
         private const val TYPE_CHANNEL = 1
+        private const val TYPE_LOADING = 2
     }
 }

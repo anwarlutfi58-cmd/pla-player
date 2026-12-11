@@ -95,12 +95,57 @@ class PlaybackConnectionTest {
             playing || state == Player.STATE_READY
         )
 
+        // Notifikasi/Bluetooth: perintah transport lengkap teriklankan
+        // (Sebelumnya, Putar/Jeda, Berikutnya, Berhenti, geser posisi) —
+        // akar keluhan "tombol Berikutnya hilang di notifikasi".
+        var commands: androidx.media3.common.Player.Commands? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            commands = ctrl.availableCommands
+        }
+        val cmds = commands!!
+        for (cmd in TransportBridge.REQUIRED_COMMANDS) {
+            assertTrue("Perintah transport hilang: $cmd", cmds.contains(cmd))
+        }
+
+        // Berikutnya dari notifikasi/Bluetooth sampai ke handler antrean.
+        val nextLatch = CountDownLatch(1)
+        TransportBridge.handler = { action ->
+            if (action == TransportBridge.Action.NEXT) nextLatch.countDown()
+        }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { ctrl.seekToNext() }
+        assertTrue(
+            "seekToNext tidak sampai ke handler antrean",
+            nextLatch.await(10, TimeUnit.SECONDS)
+        )
+        TransportBridge.handler = null
+
         // Pause must work through the same controller.
         InstrumentationRegistry.getInstrumentation().runOnMainSync { ctrl.pause() }
         Thread.sleep(500)
         var stillPlaying = true
         InstrumentationRegistry.getInstrumentation().runOnMainSync { stillPlaying = ctrl.isPlaying }
         assertTrue("Setelah pause, isPlaying harus false", !stillPlaying)
+
+        // Stop (Bluetooth) menghentikan sungguhan.
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            ctrl.play()
+        }
+        Thread.sleep(500)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            ctrl.stop()
+        }
+        Thread.sleep(500)
+        var afterStopPlaying = true
+        var afterStopState = -1
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            afterStopPlaying = ctrl.isPlaying
+            afterStopState = ctrl.playbackState
+        }
+        assertTrue("Setelah stop tidak boleh berbunyi", !afterStopPlaying)
+        assertTrue(
+            "Setelah stop keadaan harus IDLE (state=$afterStopState)",
+            afterStopState == Player.STATE_IDLE
+        )
 
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             ctrl.stop()

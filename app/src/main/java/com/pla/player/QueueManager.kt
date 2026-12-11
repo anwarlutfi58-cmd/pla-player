@@ -58,4 +58,49 @@ object QueueManager {
         queue = queue + fresh
         return start
     }
+
+    /**
+     * "Putar Berikutnya": lagu disisipkan tepat sesudah lagu berjalan.
+     * Bila lagu sudah ada di antrean, ia DIPINDAH ke posisi itu (bukan
+     * diduplikasi). Mengembalikan indeks barunya.
+     */
+    fun playNextInsert(song: Song): Int {
+        val list = queue.toMutableList()
+        val existing = list.indexOfFirst { it.id == song.id }
+        if (existing >= 0) {
+            if (existing == currentIndex) return existing
+            list.removeAt(existing)
+            if (existing < currentIndex) currentIndex--
+        }
+        val insertAt = (currentIndex + 1).coerceIn(0, list.size)
+        list.add(insertAt, song)
+        queue = list
+        return insertAt
+    }
+
+    /** "Tambah ke Antrean": di ujung; false bila sudah ada di antrean. */
+    fun appendToQueue(song: Song): Boolean {
+        if (queue.any { it.id == song.id }) return false
+        queue = queue + song
+        return true
+    }
+
+    /**
+     * Hapus satu lagu dari antrean. Menghapus lagu yang sedang berjalan
+     * tidak menghentikan suaranya; indeks berjalan digeser supaya lagu
+     * berikutnya tetap benar. Mengembalikan lagu yang dihapus / null.
+     */
+    fun removeAt(index: Int): Song? {
+        if (index !in queue.indices) return null
+        val list = queue.toMutableList()
+        val removed = list.removeAt(index)
+        queue = list
+        currentIndex = when {
+            queue.isEmpty() -> -1
+            index < currentIndex -> currentIndex - 1
+            index == currentIndex -> (currentIndex - 1).coerceAtLeast(0)
+            else -> currentIndex
+        }
+        return removed
+    }
 }

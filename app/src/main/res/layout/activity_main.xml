@@ -49,30 +49,6 @@
             android:textColor="#FFFFFF" />
     </LinearLayout>
 
-    <!-- Kotak saran pencarian (riwayat pencarian, pola YouTube):
-         tampil hanya saat kolom cari fokus / sedang mengetik. -->
-    <LinearLayout
-        android:id="@+id/suggestionBox"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:visibility="gone">
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/suggestionList"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:maxHeight="300dp"
-            android:contentDescription="Daftar pencarian sebelumnya" />
-
-        <Button
-            android:id="@+id/clearHistoryButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:contentDescription="Hapus semua riwayat pencarian"
-            android:text="Hapus semua riwayat pencarian" />
-    </LinearLayout>
-
     <TextView
         android:id="@+id/statusText"
         android:layout_width="match_parent"
@@ -104,6 +80,15 @@
         android:paddingEnd="12dp"
         android:paddingBottom="8dp"
         android:visibility="gone">
+
+        <Button
+            android:id="@+id/playlistChoose"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:contentDescription="Pilih playlist"
+            android:minHeight="48dp"
+            android:text="Playlist: Playlist Saya" />
 
         <Button
             android:id="@+id/playlistPlayAll"
@@ -201,7 +186,7 @@
             android:layout_weight="1"
             android:background="?attr/selectableItemBackground"
             android:clickable="true"
-            android:contentDescription="Beranda, hasil pencarian"
+            android:contentDescription="Beranda"
             android:focusable="true"
             android:gravity="center"
             android:orientation="vertical"
@@ -283,6 +268,37 @@
                 android:layout_height="wrap_content"
                 android:importantForAccessibility="no"
                 android:text="@string/tab_favorites"
+                android:textColor="#AAAAAA"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/navDownloads"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:contentDescription="Unduhan, lagu yang bisa diputar offline"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
+
+            <ImageView
+                android:id="@+id/navDownloadsIcon"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:importantForAccessibility="no"
+                android:src="@android:drawable/stat_sys_download_done" />
+
+            <TextView
+                android:id="@+id/navDownloadsLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:importantForAccessibility="no"
+                android:text="Unduhan"
                 android:textColor="#AAAAAA"
                 android:textSize="12sp" />
         </LinearLayout>
