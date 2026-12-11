@@ -637,3 +637,67 @@ lanjutan, kecepatan lagu berikutnya, daftar lagu serupa, tombol
 Berikutnya di notifikasi, headset Bluetooth (putar/jeda/stop/
 sebelumnya/berikutnya), equalizer di HP-nya, dan putar offline
 unduhan.
+
+## Ronde 2026-12-11 (lanjutan) — Lagu Serupa tampil + notifikasi seperti YouTube (v1.3)
+
+Laporan Lutfi dari HP-nya (tangkapan layar "Melati - Fira Cantika"):
+di layar Sedang Diputar, di bawah tombol MODE LANJUT kosong hitam —
+daftar lagu serupa tidak muncul. Sesudah memperbarui v1.2 lewat PLA
+Store ia menambah: tombol Berikutnya di notifikasi STILL tidak ada,
+dan notifikasi tidak bisa hilang seperti YouTube.
+
+### Akar masalah terbukti
+1. **Daftar lagu serupa terdorong keluar layar.** Layout lama
+   LinearLayout `match_parent` TANPA gulir; konten tetap di atas
+   daftar (gambar 170dp + kontrol + tombol-tombol) sudah ±764dp,
+   sehingga RecyclerView lagu serupa (`layout_weight=1`) mendapat
+   tinggi sisa ~0 di layar Lutfi dan judul "Lagu Serupa" beserta
+   daftarnya berada di bawah area terlihat. Status memuat/gagal juga
+   ditulis ke status yang sama dengan "Memutar: ..." lalu langsung
+   tertimpa, jadi kegagalan tidak pernah terbaca.
+2. **Tombol Berikutnya notifikasi.** Iklan perintah
+   COMMAND_SEEK_TO_NEXT dari pemutar pembungkus (v1.2) ternyata tidak
+   menjadi tombol nyata: penyedia notifikasi bawaan Media3 1.4.1 +
+   panel media sistem menyaringnya saat timeline hanya satu item
+   (MediaController pun menyaring perintah itu dari tampilannya,
+   sudah dicatat di tes emulator v1.2).
+
+### Perbaikan
+- Layar Sedang Diputar **bisa digulir** (ScrollView). Urutan: gambar,
+  judul/channel, geser posisi, kontrol, Simpan ke Playlist, Mode
+  Lanjut, lalu **tepat di bawahnya** bagian "Lagu Serupa" dengan
+  status khusus ("Memuat lagu serupa..." / "Ada N lagu serupa..." /
+  gagal/kosong jujur) + tombol **"Coba Lagi Muat Lagu Serupa"** saat
+  gagal/kosong. Status serupa tidak lagi tertimpa status "Memutar:".
+  Daftar dimuat untuk lagu dari jalur mana pun dan diperbarui saat
+  lagu berganti; pengambilan terkait + karya channel kini bersamaan
+  (sebelumnya berurutan, lama munculnya).
+- **Penyedia notifikasi sendiri** (`PlaMediaNotificationProvider`)
+  dengan aksi EKSPLISIT selalu lengkap: **Sebelumnya | Putar/Jeda |
+  Berikutnya | Berhenti**, tiga pertama di tampilan ringkas; tombol
+  Berikutnya + Berhenti juga didaftarkan sebagai custom layout sesi
+  untuk panel media sistem.
+- **Siklus hidup notifikasi seperti YouTube**: memutar = menetap
+  (ongoing); dijeda = tidak ongoing, bisa digeser hilang dan
+  menggesernya menghentikan service bersih (deleteIntent);
+  berhenti/selesai/antrean habis = hilang sendiri (tenggang 8 detik
+  untuk memberi kesempatan lagu berikutnya yang sudah disiapkan,
+  lalu notifikasi dicabut + service berhenti). PlayerConnection
+  menyambung ulang sesudah service berhenti bersih supaya ketukan
+  lagu berikutnya tetap bekerja; service diam tidak menampilkan
+  notifikasi lagi.
+
+### Bukti
+| Cek | Hasil |
+|---|---|
+| GitHub Actions **Build APK** run **48736866281** | ✅ SUCCESS semua step (tes unit/Robolectric, tes emulator, assembleRelease, verifikasi sidik jari, publish Release) |
+| Artifact **PLA-Player** | ✅ Satu-satunya, **8.592.861 byte**; Release **v1.1.38** (`PLA-Player-v1.1.38.apk` 9.753.394 byte) untuk PLA Store |
+| Versi | 1.3 (versionCode 4), kunci PLA sama, menimpa langsung |
+| Tes baru `SimilarListVisibleTest` | ✅ Daftar serupa terisi & terlihat di bawah Mode Lanjut (urutan view, layar bisa digulir, tinggi daftar > 0, baris diketuk memutar + antrean mengikuti daftar); gagal/kosong menampilkan status jujur + tombol coba lagi yang bekerja |
+| Tes baru `NotificationLifecycleTest` | ✅ Memutar=ongoing, dijeda=bisa digeser, berhenti/selesai=hilang; custom layout mendaftarkan Berikutnya + Berhenti |
+| Tes emulator diperluas | ✅ Dump notifikasi NYATA: aksi Sebelumnya/Putar-Jeda/Berikutnya/Berhenti benar-benar ada, ketukan Berikutnya di notifikasi sampai ke handler antrean, memutar=ongoing, dijeda=tidak ongoing, berhenti=notifikasi hilang sendiri |
+| Bukti live lagu serupa "Melati Fira Cantika" | ✅ Pencarian InnerTube WEB 13 hasil (pertama "Fira Cantika - MELATI \| New Monata"), pencarian nama channel 28 hasil; endpoint `next` dari IP mesin ini mengembalikan 0 terkait sehingga jalur cadangan pencarian judul+channel yang bekerja — sama seperti rantai di aplikasi. Tes live `liveSimilarSongsForMelatiFiraCantika` ditambahkan (PLA_LIVE) |
+
+Bukti akhir tetap di HP Lutfi: daftar lagu serupa di bawah Mode
+Lanjut, tombol Berikutnya di notifikasi, dan notifikasi yang hilang
+sesudah dijeda-digeser / lagu selesai.
