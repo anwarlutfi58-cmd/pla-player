@@ -105,11 +105,13 @@ class SimilarListVisibleTest {
         // (inilah cacat tangkapan layar Lutfi).
         val scroll = activity.findViewById<ScrollView>(R.id.npScroll)
         val decor = activity.window.decorView
+        // Ukuran layar HP dalam dp (kepadatan Robolectric 1.0): isi
+        // layar memang lebih tinggi dari layarnya, seperti di HP Lutfi.
         decor.measure(
-            View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY)
+            View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY)
         )
-        decor.layout(0, 0, 720, 1280)
+        decor.layout(0, 0, 360, 640)
         ShadowLooper.idleMainLooper()
         assertTrue(
             "isi layar lebih tinggi dari layar, jadi bisa digulir: " +

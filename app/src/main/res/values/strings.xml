@@ -16,4 +16,6 @@
     <string name="favorite_add">Simpan ke Playlist</string>
     <string name="favorite_remove">Hapus dari Playlist</string>
     <string name="seek_position">Posisi lagu</string>
+    <string name="stop">Berhenti</string>
+    <string name="notification_channel_name">Pemutaran lagu</string>
 </resources>

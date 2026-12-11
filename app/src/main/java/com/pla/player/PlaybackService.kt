@@ -1,6 +1,9 @@
 package com.pla.player
 
+import android.app.NotificationManager
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.AudioAttributes
@@ -39,6 +42,10 @@ import kotlinx.coroutines.withContext
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    /** Notifikasi pernah tampil untuk pemutaran ini (untuk siklus hidup). */
+    private var notificationShown = false
+    private val hideNotificationRunnable = Runnable { shutdownPlayback("selesai/berhenti") }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -61,7 +68,14 @@ class PlaybackService : MediaSessionService() {
             val forwarding = TransportForwardingPlayer(player) { action ->
                 onTransportAction(action)
             }
+            // Notifikasi SENDIRI dengan aksi eksplisit
+            // Sebelumnya/Putar-Jeda/Berikutnya/Berhenti: penyedia bawaan
+            // Media3 1.4.1 di HP Lutfi tidak menampilkan tombol
+            // Berikutnya walau perintahnya sudah diiklankan.
+            setMediaNotificationProvider(PlaMediaNotificationProvider(this))
+            player.addListener(notificationLifecycleListener)
             mediaSession = MediaSession.Builder(this, forwarding)
+                .setCustomLayout(PlaMediaNotificationProvider.customLayout())
                 .setCallback(object : MediaSession.Callback {
                     override fun onConnect(
                         session: MediaSession,
@@ -170,6 +184,67 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /**
+     * Siklus hidup notifikasi seperti YouTube:
+     * memutar = menetap (provider ongoing), dijeda = bisa digeser
+     * hilang (provider tidak ongoing + deleteIntent), berhenti /
+     * selesai / antrean habis = hilang sendiri.
+     * Keadaan selesai diberi tenggang singkat: koordinator biasanya
+     * langsung memulai lagu berikutnya (sudah disiapkan); bila dalam
+     * tenggang itu tidak ada lagu baru yang jalan, notifikasi dicabut
+     * dan service berhenti bersih.
+     */
+    private val notificationLifecycleListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            when (playbackState) {
+                Player.STATE_READY, Player.STATE_BUFFERING -> {
+                    notificationShown = true
+                    mainHandler.removeCallbacks(hideNotificationRunnable)
+                }
+                Player.STATE_ENDED, Player.STATE_IDLE -> {
+                    if (notificationShown) {
+                        mainHandler.removeCallbacks(hideNotificationRunnable)
+                        mainHandler.postDelayed(
+                            hideNotificationRunnable, HIDE_GRACE_MS
+                        )
+                    }
+                }
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) {
+                mainHandler.removeCallbacks(hideNotificationRunnable)
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            PlaMediaNotificationProvider.ACTION_DISMISS ->
+                shutdownPlayback("notifikasi digeser hilang")
+            PlaMediaNotificationProvider.ACTION_STOP ->
+                shutdownPlayback("tombol Berhenti di notifikasi")
+            else -> return super.onStartCommand(intent, flags, startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    /** Berhenti bersih: lagu stop, notifikasi dicabut, service mati. */
+    private fun shutdownPlayback(reason: String) {
+        Log.i(PlayerConnection.TAG, "Pemutaran dihentikan & notifikasi dicabut: $reason")
+        mainHandler.removeCallbacks(hideNotificationRunnable)
+        notificationShown = false
+        try {
+            exoPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.cancel(PlaMediaNotificationProvider.NOTIFICATION_ID)
+        stopSelf()
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
 
@@ -181,7 +256,13 @@ class PlaybackService : MediaSessionService() {
         super.onTaskRemoved(rootIntent)
     }
 
+    companion object {
+        /** Tenggang sebelum notifikasi hilang sendiri sesudah lagu selesai. */
+        const val HIDE_GRACE_MS = 8_000L
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacks(hideNotificationRunnable)
         mediaSession?.run {
             release()
         }

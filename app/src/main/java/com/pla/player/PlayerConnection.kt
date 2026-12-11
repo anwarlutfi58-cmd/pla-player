@@ -78,7 +78,20 @@ class PlayerConnection(
             MediaController.Builder(
                 appContext,
                 SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
-            ).buildAsync()
+            ).setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    // Service berhenti bersih (notifikasi digeser hilang /
+                    // tombol Berhenti / lagu selesai): sambung ulang supaya
+                    // ketukan lagu berikutnya tetap bekerja. Service yang
+                    // hidup lagi dalam keadaan diam TIDAK menampilkan
+                    // notifikasi — notifikasi yang digeser tetap hilang.
+                    if (this@PlayerConnection.controller === controller) {
+                        this@PlayerConnection.controller = null
+                    }
+                    Log.i(TAG, "Controller terputus dari service; menyambung ulang.")
+                    handler.postDelayed({ reconnect() }, 500L)
+                }
+            }).buildAsync()
         } catch (e: Exception) {
             onAttemptFailed(shortMessage(e))
             return

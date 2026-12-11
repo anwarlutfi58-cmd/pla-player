@@ -1,5 +1,7 @@
 package com.pla.player
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MediaItem
@@ -36,6 +38,15 @@ class PlaybackConnectionTest {
     @Test
     fun controllerConnectsToServiceAndPlaysAudio() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        // Izin notifikasi supaya notifikasi pemutaran benar-benar tampil
+        // di emulator API 34 dan bisa didump aksinya.
+        try {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(
+                    context.packageName, android.Manifest.permission.POST_NOTIFICATIONS
+                )
+        } catch (_: Exception) {
+        }
         val connected = CountDownLatch(1)
         val failed = CountDownLatch(1)
         var failureMessage: String? = null
@@ -95,6 +106,55 @@ class PlaybackConnectionTest {
             playing || state == Player.STATE_READY
         )
 
+        // NOTIFIKASI NYATA (laporan Lutfi: tombol Berikutnya hilang di
+        // HP-nya): dump notifikasi yang benar-benar tampil dan buktikan
+        // aksinya lengkap — Sebelumnya, Putar/Jeda, Berikutnya,
+        // Berhenti — bukan hanya daftar perintah pemutar.
+        val notifManager =
+            context.getSystemService(NotificationManager::class.java)
+        fun activePlaNotification(): Notification? =
+            notifManager.activeNotifications
+                .firstOrNull { it.id == PlaMediaNotificationProvider.NOTIFICATION_ID }
+                ?.notification
+        var notification: Notification? = null
+        val notifDeadline = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < notifDeadline) {
+            notification = activePlaNotification()
+            if (notification != null) break
+            Thread.sleep(250)
+        }
+        assertNotNull("Notifikasi pemutaran tidak tampil sama sekali", notification)
+        val actionTitles = notification!!.actions?.map { it.title.toString() } ?: emptyList()
+        println("NOTIF_ACTIONS=$actionTitles")
+        for (expected in listOf("Sebelumnya", "Berikutnya", "Berhenti")) {
+            assertTrue(
+                "Tombol notifikasi '$expected' hilang; aksi tampil: $actionTitles",
+                expected in actionTitles
+            )
+        }
+        assertTrue(
+            "Tombol Putar/Jeda hilang; aksi tampil: $actionTitles",
+            "Jeda" in actionTitles || "Putar" in actionTitles
+        )
+        // Saat memutar notifikasi menetap (ongoing).
+        assertTrue(
+            "Notifikasi saat memutar harus ongoing",
+            notification.flags and Notification.FLAG_ONGOING_EVENT != 0
+        )
+        // Ketuk tombol Berikutnya DI NOTIFIKASI: harus sampai ke handler
+        // antrean, persis seperti ketukan Lutfi di HP-nya.
+        val notifNextLatch = CountDownLatch(1)
+        TransportBridge.handler = { action ->
+            if (action == TransportBridge.Action.NEXT) notifNextLatch.countDown()
+        }
+        val nextAction = notification.actions.first { it.title.toString() == "Berikutnya" }
+        nextAction.actionIntent.send()
+        assertTrue(
+            "Tombol Berikutnya di notifikasi tidak sampai ke handler antrean",
+            notifNextLatch.await(10, TimeUnit.SECONDS)
+        )
+        TransportBridge.handler = null
+
         // Notifikasi/Bluetooth: pemutar pembungkus yang dipakai service
         // SELALU mengiklankan perintah transport lengkap ke penyedia
         // notifikasi Media3 (Sebelumnya, Putar/Jeda, Berikutnya,
@@ -147,6 +207,25 @@ class PlaybackConnectionTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync { stillPlaying = ctrl.isPlaying }
         assertTrue("Setelah pause, isPlaying harus false", !stillPlaying)
 
+        // Siklus hidup seperti YouTube: dijeda -> notifikasi TIDAK
+        // ongoing lagi, bisa digeser hilang.
+        var pausedNotification: Notification? = null
+        val pauseDeadline = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < pauseDeadline) {
+            pausedNotification = notifManager.activeNotifications
+                .firstOrNull { it.id == PlaMediaNotificationProvider.NOTIFICATION_ID }
+                ?.notification
+            if (pausedNotification != null &&
+                pausedNotification.flags and Notification.FLAG_ONGOING_EVENT == 0
+            ) break
+            Thread.sleep(250)
+        }
+        assertNotNull("Notifikasi hilang saat baru dijeda (harusnya bisa digeser)", pausedNotification)
+        assertTrue(
+            "Notifikasi saat dijeda harus bisa digeser hilang (tidak ongoing)",
+            pausedNotification!!.flags and Notification.FLAG_ONGOING_EVENT == 0
+        )
+
         // Stop (Bluetooth) menghentikan sungguhan.
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             ctrl.play()
@@ -168,8 +247,22 @@ class PlaybackConnectionTest {
             afterStopState == Player.STATE_IDLE
         )
 
+        // Berhenti -> notifikasi HILANG SENDIRI (tenggang singkat lalu
+        // dicabut service), tidak nongol terus-terusan.
+        var notificationGone = false
+        val goneDeadline = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < goneDeadline) {
+            val stillThere = notifManager.activeNotifications
+                .any { it.id == PlaMediaNotificationProvider.NOTIFICATION_ID }
+            if (!stillThere) {
+                notificationGone = true
+                break
+            }
+            Thread.sleep(500)
+        }
+        assertTrue("Notifikasi tidak hilang sendiri sesudah berhenti", notificationGone)
+
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            ctrl.stop()
             connectionHolder?.release()
             connectionHolder = null
         }
