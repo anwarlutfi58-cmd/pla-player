@@ -287,12 +287,10 @@ class PlaybackConnectionTest {
         // diputar, bukan terhapus (cacat lama menghapus item terakhir).
         var pruneCurrentId: String? = null
         var pruneCount = -1
-        var wakeMode = -1
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val exo = androidx.media3.exoplayer.ExoPlayer.Builder(context)
                 .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
                 .build()
-            wakeMode = exo.wakeMode
             exo.setMediaItems(
                 listOf(
                     MediaItem.Builder().setUri(uri).setMediaId("tone-1").build(),
@@ -311,18 +309,8 @@ class PlaybackConnectionTest {
             "tone-2", pruneCurrentId
         )
         assertEquals("Timeline harus tinggal lagu berjalan", 1, pruneCount)
-        assertEquals(
-            "Wake mode harus NETWORK supaya kunci HP tidak menghentikan lagu",
-            androidx.media3.common.C.WAKE_MODE_NETWORK, wakeMode
-        )
-        // Pemutar cadangan aplikasi memakai wake mode yang sama.
-        var fallbackWakeMode = -1
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            fallbackWakeMode = FallbackPlayback.get(context).wakeMode
-        }
-        assertEquals(
-            androidx.media3.common.C.WAKE_MODE_NETWORK, fallbackWakeMode
-        )
+        // Wake mode tidak punya getter publik di Media3 1.4.1; buktinya
+        // adalah lagu tetap berbunyi sesudah layar dimatikan di bawah.
 
         // (1) Layar dimatikan saat lagu berbunyi: lagu harus tetap jalan.
         val connected = CountDownLatch(1)
