@@ -10,7 +10,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import kotlinx.coroutines.CoroutineScope
@@ -25,9 +24,9 @@ import kotlinx.coroutines.withContext
  * Perbaikan notifikasi/Bluetooth 2026-12-11 (laporan Lutfi: tombol
  * Berikutnya hilang, Sebelumnya ada): pemutar dibungkus
  * [TransportForwardingPlayer] yang SELALU mengiklankan perintah
- * Sebelumnya/Putar-Jeda/Berikutnya/Berhenti/Geser, dan sesi diberi
- * preferensi tombol media eksplisit (Sebelumnya, Putar/Jeda,
- * Berikutnya) untuk tampilan ringkas notifikasi. Perintah
+ * Sebelumnya/Putar-Jeda/Berikutnya/Berhenti/Geser — penyedia
+ * notifikasi Media3 menampilkan tombol dari perintah yang
+ * diiklankan pemutar, jadi ketiganya kini selalu tampil. Perintah
  * Berikutnya/Sebelumnya diteruskan ke [TransportBridge] (koordinator
  * UI yang tahu antrean); bila UI tidak hidup, service sendiri memajukan
  * antrean dari [QueueManager] supaya headset Bluetooth tetap bekerja.
@@ -63,21 +62,6 @@ class PlaybackService : MediaSessionService() {
                 onTransportAction(action)
             }
             mediaSession = MediaSession.Builder(this, forwarding)
-                .setMediaButtonPreferences(
-                    listOf(
-                        CommandButton.Builder(CommandButton.ICON_PREVIOUS)
-                            .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
-                            .setDisplayName("Lagu sebelumnya")
-                            .build(),
-                        CommandButton.Builder(CommandButton.ICON_PLAY)
-                            .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
-                            .setDisplayName("Putar atau jeda")
-                            .build(),
-                        CommandButton.Builder(CommandButton.ICON_NEXT)
-                            .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
-                            .setDisplayName("Lagu berikutnya")
-                            .build()
-                    )
                 )
                 .setCallback(object : MediaSession.Callback {
                     override fun onConnect(
