@@ -108,7 +108,10 @@ class C30CrashFixTest {
             File("app/src/main/java/com/pla/player")
         )
         val root = roots.firstOrNull { it.isDirectory }
-            ?: fail("Folder sumber tidak ditemukan dari ${File(".").absolutePath}")
+        if (root == null) {
+            fail("Folder sumber tidak ditemukan dari ${File(".").absolutePath}")
+            return
+        }
         val forbidden = listOf(
             Regex("""URLDecoder\.decode\([^)]*Charset"""),
             Regex("""URLEncoder\.encode\([^)]*Charset"""),
@@ -121,7 +124,7 @@ class C30CrashFixTest {
             Regex("""(?<!Immutable)List\.of\(|(?<!Immutable)Map\.of\(|Set\.of\(""")
         )
         val offenders = mutableListOf<String>()
-        root!!.walkTopDown()
+        root.walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .forEach { file ->
                 val text = file.readText()
