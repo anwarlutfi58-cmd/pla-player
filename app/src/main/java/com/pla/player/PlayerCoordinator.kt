@@ -570,7 +570,7 @@ class PlayerCoordinator(
                 // Menyiapkan lagu berikut + mencari lanjutan + lagu
                 // serupa bersamaan dengan lagu baru mulai adalah
                 // lonjakan memori yang meng-crashing C30 saat putar.
-                if (YoutubeRepository.lowRamMode) delay(5_000)
+                if (YoutubeRepository.lowRamMode) delay(3_000)
                 var nextIdx = plannedNextIndex()
                 if (nextIdx == -1) {
                     nextIdx = fetchContinuationEarly(current) ?: return@launch

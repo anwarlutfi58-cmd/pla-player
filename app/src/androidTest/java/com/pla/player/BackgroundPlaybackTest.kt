@@ -232,7 +232,12 @@ class BackgroundPlaybackTest {
                 "Notifikasi pemutar harus tetap aktif selama lagu berputar di latar",
                 notificationSeenWhilePlaying
             )
-            assertTrue("Lagu harus masih berputar", coordinator.isPlaying())
+            // Di antara dua lagu ada jeda memuat sesaat; yang dibuktikan
+            // adalah pemutaran HIDUP lagi, bukan isPlaying pada satu
+            // milidetik tertentu.
+            waitUntil("lagu masih berputar sesudah task dihapus", 15_000) {
+                coordinator.isPlaying()
+            }
         } finally {
             PlayerCoordinator.streamResolverOverride = null
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
