@@ -69,6 +69,29 @@ class PlaMediaNotificationProvider(
         actionFactory: MediaNotification.ActionFactory,
         onNotificationChangedCallback: MediaNotification.Provider.Callback
     ): MediaNotification {
+        return try {
+            createNotificationGuarded(mediaSession, actionFactory)
+        } catch (t: Throwable) {
+            // Notifikasi gagal dibuat tidak boleh meng-crashing service
+            // tepat saat lagu mulai (foreground service wajib tampil).
+            android.util.Log.e(
+                PlayerConnection.TAG, "Notifikasi pemutar gagal, pakai cadangan: ${t.message}", t
+            )
+            val fallback = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_play)
+                .setContentTitle("PLA Player")
+                .setContentText("Sedang memutar lagu")
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .build()
+            MediaNotification(NOTIFICATION_ID, fallback)
+        }
+    }
+
+    private fun createNotificationGuarded(
+        mediaSession: MediaSession,
+        actionFactory: MediaNotification.ActionFactory
+    ): MediaNotification {
         val player = mediaSession.player
         val metadata = player.mediaMetadata
         val title = metadata.title?.toString()?.takeIf { it.isNotBlank() }

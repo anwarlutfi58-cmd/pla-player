@@ -124,7 +124,7 @@ class DownloadsActivity : PlaBaseActivity() {
                 } else {
                     contentResolver.delete(uri, null, null) > 0
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 false
             }
         }

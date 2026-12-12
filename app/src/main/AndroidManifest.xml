@@ -7,12 +7,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- WAKE_MODE_NETWORK ExoPlayer memegang Wi-Fi lock; tanpa izin ini
+         pengunciannya bisa gagal di sebagian HP (Realme/Android Go). -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <application
         android:name=".PlaApplication"
         android:allowBackup="true"
         android:icon="@drawable/ic_launcher_icon"
         android:label="@string/app_name"
+        android:largeHeap="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.PLAPlayer"
         android:usesCleartextTraffic="false">

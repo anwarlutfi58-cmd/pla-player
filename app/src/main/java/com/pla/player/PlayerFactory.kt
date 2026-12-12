@@ -42,8 +42,11 @@ object PlayerFactory {
         } catch (_: Exception) {
             0L
         }
-        return DeviceTuning.profile(totalMem, am.isLowRamDevice)
+        return DeviceTuning.profile(totalMem, am.isLowRamDevice, am.memoryClass)
     }
+
+    /** HP ini kelas RAM kecil? (Realme C30, Galaxy A10s, Android Go.) */
+    fun isLowRam(context: Context): Boolean = profile(context).lowRam
 
     fun loadControl(context: Context): DefaultLoadControl {
         val p = profile(context)
@@ -55,6 +58,7 @@ object PlayerFactory {
                 p.bufferForPlaybackAfterRebufferMs
             )
             .setTargetBufferBytes(p.targetBufferBytes)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
     }
 

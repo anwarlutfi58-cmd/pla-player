@@ -24,14 +24,33 @@ class PlaApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         CrashRecorder.install(this)
+        YoutubeRepository.lowRamMode = PlayerFactory.isLowRam(this)
         DislikedSongs.load(this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Sistem memberi sinyal memori menipis (sering di HP Go):
+        // lepaskan cache gambar sebelum heap habis dan lagu crash.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            try {
+                coil.Coil.imageLoader(this).memoryCache?.clear()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(MEMORY_CACHE_PERCENT)
+                    .maxSizePercent(
+                        if (PlayerFactory.isLowRam(this)) {
+                            LOW_RAM_MEMORY_CACHE_PERCENT
+                        } else {
+                            MEMORY_CACHE_PERCENT
+                        }
+                    )
                     .build()
             }
             .diskCache {
@@ -45,6 +64,7 @@ class PlaApplication : Application(), ImageLoaderFactory {
 
     companion object {
         const val MEMORY_CACHE_PERCENT = 0.12
+        const val LOW_RAM_MEMORY_CACHE_PERCENT = 0.07
         const val DISK_CACHE_BYTES = 32L * 1024 * 1024
     }
 }

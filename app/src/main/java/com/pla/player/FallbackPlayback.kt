@@ -25,6 +25,13 @@ object FallbackPlayback {
         // sengaja TIDAK dipakai di sini (satu pemilik cache saja:
         // PlaybackService) agar tidak bentrok kunci berkas cache.
         val created = ExoPlayer.Builder(context.applicationContext)
+            .setRenderersFactory(
+                androidx.media3.exoplayer.DefaultRenderersFactory(context.applicationContext)
+                    .setExtensionRendererMode(
+                        androidx.media3.exoplayer.DefaultRenderersFactory
+                            .EXTENSION_RENDERER_MODE_OFF
+                    )
+            )
             .setLoadControl(PlayerFactory.loadControl(context))
             .setAudioAttributes(
                 AudioAttributes.Builder()

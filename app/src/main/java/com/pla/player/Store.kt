@@ -49,6 +49,7 @@ object Store {
      * bila teks tersimpan benar-benar berubah.
      */
     private val listCache = mutableMapOf<String, Pair<String, List<Song>>>()
+    private var playlistsCache: Pair<String, List<NamedPlaylist>>? = null
     private var searchHistoryCache: Pair<String, List<String>>? = null
 
     @Synchronized
@@ -394,6 +395,12 @@ object Store {
     @Synchronized
     fun playlists(ctx: Context): List<NamedPlaylist> {
         val raw = prefs(ctx).getString(KEY_PLAYLISTS, null)
+        // Cache parse: isInActivePlaylist dipanggil untuk SETIAP baris
+        // daftar; mem-parse seluruh JSON playlist per baris adalah
+        // churn memori/CPU di HP RAM kecil saat daftar digambar.
+        if (raw != null) playlistsCache?.let { (cachedRaw, lists) ->
+            if (cachedRaw == raw) return lists
+        }
         if (raw != null) {
             try {
                 val arr = JSONArray(raw)
@@ -422,8 +429,11 @@ object Store {
                         )
                     )
                 }
-                if (out.isNotEmpty()) return out
-            } catch (_: Exception) {
+                if (out.isNotEmpty()) {
+                    playlistsCache = raw to out.toList()
+                    return out
+                }
+            } catch (_: Throwable) {
                 // JSON rusak: jatuh ke migrasi dari kunci lama di bawah.
             }
         }
@@ -452,7 +462,9 @@ object Store {
             o.put("addedAt", addedObj)
             arr.put(o)
         }
-        prefs(ctx).edit().putString(KEY_PLAYLISTS, arr.toString()).apply()
+        val raw = arr.toString()
+        prefs(ctx).edit().putString(KEY_PLAYLISTS, raw).apply()
+        playlistsCache = raw to lists.toList()
         // Cerminkan playlist pertama ke kunci lama (jalur hati/urutan).
         lists.firstOrNull()?.let { first ->
             writeList(ctx, KEY_FAVORITES, first.songs)

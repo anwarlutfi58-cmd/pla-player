@@ -95,7 +95,7 @@ class SearchActivity : PlaBaseActivity() {
                         if (uriIdx >= 0) localUri = it.getString(uriIdx) ?: ""
                     }
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             if (success) Store.markDownloadDone(this@SearchActivity, id, localUri)
             statusText.text = if (success) {
@@ -330,7 +330,7 @@ class SearchActivity : PlaBaseActivity() {
                 throw e
             } catch (e: SearchFailedException) {
                 if (mySeq == searchSeq) statusText.text = e.message
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (mySeq == searchSeq) {
                     statusText.text =
                         "Pencarian gagal dari semua sumber. Periksa internet lalu coba lagi. (${e.message ?: "kesalahan tidak diketahui"})"
@@ -421,7 +421,7 @@ class SearchActivity : PlaBaseActivity() {
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (mySeq == searchSeq) {
                     loadingMore = false
                     // Token dipertahankan supaya gulir berikutnya mencoba lagi.
@@ -451,7 +451,7 @@ class SearchActivity : PlaBaseActivity() {
                     "Karya dari channel ${channel.name}: ${works.size} lagu. Tekan tombol Kembali untuk hasil pencarian."
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (mySeq == searchSeq) {
                     statusText.text =
                         "Gagal membuka channel ${channel.name}. ${e.message ?: "Periksa koneksi internet lalu coba lagi."}"
@@ -504,7 +504,7 @@ class SearchActivity : PlaBaseActivity() {
                 Store.recordDownload(this@SearchActivity, song, plan.fileName, id)
                 statusText.text =
                     "Mengunduh audio: ${song.title}. Berkas ${plan.fileName} akan tersimpan di folder Unduhan."
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 statusText.text =
                     "Unduhan gagal: ${song.title}. ${e.message ?: "Periksa koneksi internet lalu coba lagi."}"
             }
@@ -542,7 +542,7 @@ class SearchActivity : PlaBaseActivity() {
     override fun onDestroy() {
         try {
             unregisterReceiver(downloadReceiver)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         // Koordinator singleton TIDAK dimatikan: antrean & tombol
         // notifikasi harus tetap bekerja di luar aplikasi.

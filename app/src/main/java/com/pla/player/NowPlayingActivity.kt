@@ -208,7 +208,7 @@ class NowPlayingActivity : PlaBaseActivity() {
         boundSongId = song.id
         titleText.text = song.title
         channelText.text = song.channel
-        if (song.thumbnailUrl.isNotBlank()) thumb.load(song.thumbnailUrl) { crossfade(false) }
+        if (song.thumbnailUrl.isNotBlank()) thumb.load(song.thumbnailUrl) { crossfade(false); size(480, 360) }
         duration.text = Song.formatDuration(song.durationSeconds)
         seek.max = (song.durationSeconds * 1000).toInt().coerceAtLeast(0)
         updateSeekDescription(coordinator.currentPositionMs(), seek.max.toLong())
@@ -265,7 +265,7 @@ class NowPlayingActivity : PlaBaseActivity() {
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (QueueManager.current?.id == song.id) {
                     similarSongs = emptyList()
                     similarAdapter.submit(emptyList())
@@ -305,7 +305,7 @@ class NowPlayingActivity : PlaBaseActivity() {
                 Store.recordDownload(this@NowPlayingActivity, song, plan.fileName, id)
                 statusText.text =
                     "Mengunduh audio: ${song.title}. Berkas ${plan.fileName} tersimpan di halaman Unduhan."
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 statusText.text =
                     "Unduhan gagal: ${song.title}. ${e.message ?: "Periksa koneksi internet lalu coba lagi."}"
             }
@@ -389,7 +389,7 @@ class NowPlayingActivity : PlaBaseActivity() {
         try {
             startActivityForResult(intent, REQUEST_EQUALIZER)
             statusText.text = "Membuka equalizer sistem."
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             statusText.text = "Equalizer sistem tidak bisa dibuka di perangkat ini."
         }
     }

@@ -1,5 +1,6 @@
 package com.pla.player
 
+import android.os.Build
 import android.util.Log
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
@@ -37,8 +38,41 @@ object YoutubeRepository {
     // berujung di Android lama — tersangka terhenti saat memutar.
     private val streamCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /**
+     * Mode HP RAM kecil (Realme C30/A10s, laporan crash saat putar
+     * 2026-12-12). Ditanam PlaApplication/koordinator dari
+     * PlayerFactory.isLowRam. Di mode ini:
+     *  - resolusi aliran memakai jalur PALING RINGAN dulu (InnerTube
+     *    JSON kecil -> Invidious -> NewPipe terakhir; NewPipe mengunduh
+     *    + mem-parse halaman tonton utuh, paling berat memorinya);
+     *  - kerja jaringan/parsing berat TIDAK berjalan bersamaan
+     *    (gerbang satu-satu), karena lonjakan bersamaan itulah yang
+     *    membuat heap HP Go habis lalu aplikasi terhenti;
+     *  - lagu serupa diambil berurutan, bukan dua thread bersamaan.
+     */
+    @Volatile
+    var lowRamMode: Boolean = false
+
+    private val heavyGate = java.util.concurrent.locks.ReentrantLock()
+
+    /** Jalankan kerja berat satu-satu di HP RAM kecil; bebas di HP normal. */
+    fun <T> gatedHeavy(block: () -> T): T {
+        if (!lowRamMode) return block()
+        heavyGate.lock()
+        try {
+            return block()
+        } finally {
+            heavyGate.unlock()
+        }
+    }
+
+    /** Extractor hanya aman di API 33+ (lihat ExtractorCompat). */
+    private fun extractorSupported(): Boolean =
+        ExtractorCompat.isSupported(Build.VERSION.SDK_INT)
+
     @Synchronized
     private fun ensureInit() {
+        ExtractorCompat.requireSupported(Build.VERSION.SDK_INT)
         if (!initialized) {
             NewPipe.init(DownloaderImpl(), Localization.DEFAULT, ContentCountry("US"))
             initialized = true
@@ -50,14 +84,15 @@ object YoutubeRepository {
         DislikedSongs.filter(ShortsFilter.filter(songs))
 
     fun search(query: String): List<Song> {
-        val (source, results) = SearchChain.firstNonEmpty(
-            listOf(
-                "InnerTubeMusic" to { InnerTubeClient.searchMusic(query) },
-                "InnerTubeWeb" to { InnerTubeClient.searchWeb(query) },
-                "NewPipe" to { searchViaExtractor(query) },
-                "Invidious" to { InvidiousFallback.search(query) }
-            )
+        val sources = mutableListOf<Pair<String, () -> List<Song>>>(
+            "InnerTubeMusic" to { InnerTubeClient.searchMusic(query) },
+            "InnerTubeWeb" to { InnerTubeClient.searchWeb(query) }
         )
+        if (extractorSupported()) {
+            sources.add("NewPipe" to { searchViaExtractor(query) })
+        }
+        sources.add("Invidious" to { InvidiousFallback.search(query) })
+        val (source, results) = SearchChain.firstNonEmpty(sources)
         // Shorts/video pendek jangan masuk (Lutfi 2026-12-12).
         val filtered = cleanResults(results)
         Log.i(TAG, "search '$query' OK via $source: ${filtered.size} results " +
@@ -74,7 +109,7 @@ object YoutubeRepository {
         val ranked = SearchRanker.rank(search(query), query)
         val channels = try {
             InnerTubeClient.searchChannels(query)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.i(TAG, "searchChannels gagal untuk '$query': ${e.message}")
             emptyList()
         }
@@ -102,7 +137,7 @@ object YoutubeRepository {
             val merged = works + ranked.filter { it.id !in known }
             Log.i(TAG, "searchSmart '$query': ${works.size} karya channel di atas, total ${merged.size}")
             header to merged
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.i(TAG, "searchSmart gabung karya channel gagal untuk '$query': ${e.message}")
             header to ranked
         }
@@ -124,7 +159,7 @@ object YoutubeRepository {
                     return cleanResults(videos)
                         .map { if (it.channel.isBlank()) it.copy(channel = channel.name) else it }
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 Log.i(TAG, "channelVideos gagal untuk '${channel.name}': ${e.message}")
             }
         }
@@ -146,7 +181,7 @@ object YoutubeRepository {
         val resolved = try {
             val channels = InnerTubeClient.searchChannels(channelName)
             SearchRanker.channelMatch(channelName, emptyList(), channels)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.i(TAG, "channelSongsByName resolve gagal untuk '$channelName': ${e.message}")
             null
         }
@@ -159,7 +194,7 @@ object YoutubeRepository {
     fun suggestions(query: String): List<String> =
         try {
             InnerTubeClient.suggestions(query)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.i(TAG, "saran online gagal untuk '$query': ${e.message}")
             emptyList()
         }
@@ -180,7 +215,7 @@ object YoutubeRepository {
                 val ranked = SearchRanker.rank(raw, query)
                 val channels = try {
                     InnerTubeClient.searchChannels(query)
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     emptyList()
                 }
                 val header = SearchRanker.channelMatch(query, ranked, channels)
@@ -192,14 +227,14 @@ object YoutubeRepository {
                             val known = works.map { it.id }.toHashSet()
                             songs = works + ranked.filter { it.id !in known }
                         }
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         Log.i(TAG, "searchFirstPage gabung karya channel gagal: ${e.message}")
                     }
                 }
                 Log.i(TAG, "searchFirstPage '$query': ${songs.size} lagu, token=${token != null}")
                 return SearchPage(header, songs, token)
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.i(TAG, "searchFirstPage jalur utama gagal untuk '$query': ${e.message}")
         }
         val (header, songs) = searchSmart(query)
@@ -226,30 +261,48 @@ object YoutubeRepository {
         // serupa lama sekali munculnya di layar Sedang Diputar.
         var related: List<Song> = emptyList()
         var sameChannel: List<Song> = emptyList()
-        var relatedError: Exception? = null
-        var channelError: Exception? = null
-        val relatedThread = Thread {
+        var relatedError: Throwable? = null
+        var channelError: Throwable? = null
+        if (lowRamMode) {
+            // HP RAM kecil: BERURUTAN. Dua rantai pencarian bersamaan
+            // (masing-masing beberapa unduhan + parse JSON) adalah
+            // lonjakan memori yang menghabiskan heap HP Go.
             try {
                 related = relatedSongs(song)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 relatedError = e
             }
-        }
-        val channelThread = Thread {
             try {
                 sameChannel = channelSongs(ChannelResult("", song.channel, ""))
                     .filter { it.id != song.id }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 channelError = e
             }
+        } else {
+            val relatedThread = Thread {
+                try {
+                    related = relatedSongs(song)
+                } catch (e: Throwable) {
+                    // Error di thread mentah = crash proses bila lolos.
+                    relatedError = e
+                }
+            }
+            val channelThread = Thread {
+                try {
+                    sameChannel = channelSongs(ChannelResult("", song.channel, ""))
+                        .filter { it.id != song.id }
+                } catch (e: Throwable) {
+                    channelError = e
+                }
+            }
+            relatedThread.start()
+            channelThread.start()
+            relatedThread.join()
+            channelThread.join()
         }
-        relatedThread.start()
-        channelThread.start()
-        relatedThread.join()
-        channelThread.join()
         val merged = cleanResults(SimilarSongs.merge(song, related, sameChannel))
         val lastError = relatedError ?: channelError
-        if (merged.isEmpty() && lastError != null) throw lastError
+        if (merged.isEmpty() && lastError != null) throw SearchFailedException(lastError.message ?: lastError.javaClass.simpleName)
         Log.i(TAG, "similar '${song.title}': terkait=${related.size}, channel=${sameChannel.size}, gabung=${merged.size}")
         return merged
     }
@@ -315,14 +368,25 @@ object YoutubeRepository {
     fun resolveAudioUrl(song: Song): String {
         streamCache[cacheKey(song)]?.let { return it }
         val quality = streamingQuality
-        val (source, url) = SearchChain.firstSuccess(
-            listOf(
-                "NewPipe" to { resolveViaExtractor(song, quality) },
-                "Invidious" to { InvidiousFallback.resolveAudioUrl(song.id, quality) },
-                "InnerTube" to { InnerTubeClient.resolveAudioUrl(song.id, quality) }
-            )
-        )
+        // HP RAM kecil: jalur ringan dulu. NewPipe mengunduh halaman
+        // tonton utuh (beberapa MB teks + parse) — di C30 itu lonjakan
+        // heap terbesar di jalur putar, jadi ia cadangan terakhir.
+        val lightFirst = lowRamMode || !extractorSupported()
+        val sources = mutableListOf<Pair<String, () -> String>>()
+        if (lightFirst) {
+            sources.add("InnerTube" to { InnerTubeClient.resolveAudioUrl(song.id, quality) })
+            sources.add("Invidious" to { InvidiousFallback.resolveAudioUrl(song.id, quality) })
+            if (extractorSupported()) {
+                sources.add("NewPipe" to { resolveViaExtractor(song, quality) })
+            }
+        } else {
+            sources.add("NewPipe" to { resolveViaExtractor(song, quality) })
+            sources.add("Invidious" to { InvidiousFallback.resolveAudioUrl(song.id, quality) })
+            sources.add("InnerTube" to { InnerTubeClient.resolveAudioUrl(song.id, quality) })
+        }
+        val (source, url) = gatedHeavy { SearchChain.firstSuccess(sources) }
         Log.i(TAG, "audio '${song.title}' OK via $source (kualitas $quality)")
+        if (streamCache.size > 60) streamCache.clear()
         streamCache[cacheKey(song)] = url
         return url
     }
@@ -331,7 +395,7 @@ object YoutubeRepository {
     fun prefetch(song: Song) {
         try {
             resolveAudioUrl(song)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.i(TAG, "prefetch gagal untuk '${song.title}': ${e.message}")
         }
     }
@@ -354,11 +418,15 @@ object YoutubeRepository {
      */
     fun resolveAudioStream(song: Song): AudioStreamInfo {
         val notes = mutableListOf<String>()
-        val attempts: List<Pair<String, () -> AudioStreamInfo>> = listOf(
-            "NewPipe" to { resolveStreamViaExtractor(song) },
-            "Invidious" to { InvidiousFallback.resolveAudioStream(song.id) },
-            "InnerTube" to { InnerTubeClient.resolveAudioStream(song.id) }
-        )
+        val attempts = mutableListOf<Pair<String, () -> AudioStreamInfo>>()
+        if (extractorSupported() && !lowRamMode) {
+            attempts.add("NewPipe" to { resolveStreamViaExtractor(song) })
+        }
+        attempts.add("Invidious" to { InvidiousFallback.resolveAudioStream(song.id) })
+        attempts.add("InnerTube" to { InnerTubeClient.resolveAudioStream(song.id) })
+        if (extractorSupported() && lowRamMode) {
+            attempts.add("NewPipe" to { resolveStreamViaExtractor(song) })
+        }
         for ((name, supplier) in attempts) {
             try {
                 val info = supplier()
@@ -367,7 +435,7 @@ object YoutubeRepository {
                     return info
                 }
                 notes.add("$name: kosong")
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 notes.add("$name: ${e.message?.take(70)}")
             }
         }
@@ -384,7 +452,7 @@ object YoutubeRepository {
         fun suffixOf(s: org.schabi.newpipe.extractor.stream.AudioStream): String =
             try {
                 s.format?.suffix?.lowercase() ?: ""
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 ""
             }
         val best = streams.filter { suffixOf(it) == "m4a" }.maxByOrNull { it.bitrate }

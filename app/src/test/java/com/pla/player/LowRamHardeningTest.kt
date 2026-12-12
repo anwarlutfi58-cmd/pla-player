@@ -37,8 +37,8 @@ class LowRamHardeningTest {
         // Galaxy A10s: RAM 2 GB.
         val p = DeviceTuning.profile(2_000_000_000L, isLowRamDevice = false)
         assertEquals(DeviceTuning.LOW_RAM, p)
-        assertEquals(45_000, p.maxBufferMs)
-        assertEquals(50L * 1024 * 1024, p.cacheMaxBytes)
+        assertEquals(40_000, p.maxBufferMs)
+        assertEquals(40L * 1024 * 1024, p.cacheMaxBytes)
     }
 
     @Test

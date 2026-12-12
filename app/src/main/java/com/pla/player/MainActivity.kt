@@ -78,7 +78,7 @@ class MainActivity : PlaBaseActivity() {
                         if (uriIdx >= 0) localUri = it.getString(uriIdx) ?: ""
                     }
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             if (success) Store.markDownloadDone(this@MainActivity, id, localUri)
             statusText.text = if (success) {
@@ -390,7 +390,7 @@ class MainActivity : PlaBaseActivity() {
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 emptyList()
             }
             loadingBar.visibility = View.GONE
@@ -456,7 +456,7 @@ class MainActivity : PlaBaseActivity() {
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     emptyList()
                 }
             }
@@ -532,7 +532,7 @@ class MainActivity : PlaBaseActivity() {
                 Store.recordDownload(this@MainActivity, song, plan.fileName, id)
                 statusText.text =
                     "Mengunduh audio: ${song.title}. Berkas ${plan.fileName} akan tersimpan di halaman Unduhan."
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 statusText.text =
                     "Unduhan gagal: ${song.title}. ${e.message ?: "Periksa koneksi internet lalu coba lagi."}"
             }
@@ -546,7 +546,7 @@ class MainActivity : PlaBaseActivity() {
         miniTitle.text = "${song.title} — ${song.channel}"
         miniPlayer.contentDescription =
             "Mini player. Sedang diputar: ${song.title}, oleh ${song.channel}. Ketuk dua kali untuk membuka layar lagu penuh."
-        if (song.thumbnailUrl.isNotBlank()) miniThumb.load(song.thumbnailUrl) { crossfade(false) }
+        if (song.thumbnailUrl.isNotBlank()) miniThumb.load(song.thumbnailUrl) { crossfade(false); size(160, 120) }
         refreshPlayPauseIcon()
     }
 
@@ -610,7 +610,7 @@ class MainActivity : PlaBaseActivity() {
     override fun onDestroy() {
         try {
             unregisterReceiver(downloadReceiver)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         // Koordinator singleton TIDAK dimatikan: antrean & tombol
         // notifikasi harus tetap bekerja di luar aplikasi.

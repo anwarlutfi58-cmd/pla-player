@@ -172,6 +172,7 @@ class PlayerCoordinator(
 
     init {
         YoutubeRepository.streamingQuality = Store.streamingQuality(appContext)
+        YoutubeRepository.lowRamMode = PlayerFactory.isLowRam(appContext)
         // Proses baru (mis. sesudah dibunuh sistem saat aplikasi
         // dihapus dari aplikasi terakhir): pulihkan antrean terakhir
         // supaya lanjut otomatis di latar tidak kehilangan daftarnya.
@@ -316,14 +317,20 @@ class PlayerCoordinator(
             onNeedReconnect()
             return
         }
-        val target = player ?: FallbackPlayback.get(appContext).also { attachFallbackListener(it) }
-        preparedNextSongId = null
-        preparedForSongId = null
-        target.setMediaItem(mediaItemFor(song, localUri))
-        target.prepare()
-        applySpeedAndRepeat(target)
-        target.play()
-        onPlayed(song, offline = true)
+        try {
+            val target = player ?: FallbackPlayback.get(appContext).also { attachFallbackListener(it) }
+            preparedNextSongId = null
+            preparedForSongId = null
+            target.setMediaItem(mediaItemFor(song, localUri))
+            target.prepare()
+            applySpeedAndRepeat(target)
+            target.play()
+            onPlayed(song, offline = true)
+        } catch (t: Throwable) {
+            // Kegagalan apa pun saat memutar = status jujur, bukan crash.
+            Log.e(PlayerConnection.TAG, "Putar offline gagal: ${t.message}", t)
+            onStatus("Gagal memutar lagu offline. ${t.message ?: ""}")
+        }
     }
 
     private fun playSong(song: Song, recoverySeek: Long? = null) {
@@ -374,7 +381,11 @@ class PlayerCoordinator(
                 onPlayed(song, isRecovery = recoverySeek != null)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Throwable, bukan hanya Exception: OutOfMemoryError di
+                // HP RAM kecil (C30) sebelumnya lolos dari catch ini dan
+                // menjadi "aplikasi terhenti" persis saat menekan putar.
+                if (e is OutOfMemoryError) freeMemoryForRetry()
                 // Satu lagu yang URL-nya gagal diselesaikan TIDAK BOLEH
                 // mematikan pemutaran latar selamanya (dulu: status saja,
                 // lalu notifikasi dicabut tenggang — lagu mati sendiri
@@ -386,7 +397,8 @@ class PlayerCoordinator(
                     "Resolusi gagal (${consecutiveResolveFailures}x) untuk " +
                         "'${song.title}': ${e.message}"
                 )
-                if (wantPlaying && consecutiveResolveFailures <= MAX_RESOLVE_SKIPS) {
+                val skipLimit = if (e is OutOfMemoryError) 2 else MAX_RESOLVE_SKIPS
+                if (wantPlaying && consecutiveResolveFailures <= skipLimit) {
                     onStatus("Lagu ini tidak bisa dimuat. Lanjut ke lagu berikutnya.")
                     advance(manual = false, reason = "resolusi URL gagal")
                 } else {
@@ -395,6 +407,18 @@ class PlayerCoordinator(
                     onStatus("Gagal memutar lagu. ${e.message ?: "Periksa koneksi internet."}")
                 }
             }
+        }
+    }
+
+    /** Bebaskan cache gambar sesudah OOM supaya percobaan berikut lega. */
+    private fun freeMemoryForRetry() {
+        try {
+            coil.Coil.imageLoader(appContext).memoryCache?.clear()
+        } catch (_: Throwable) {
+        }
+        try {
+            System.gc()
+        } catch (_: Throwable) {
         }
     }
 
@@ -411,7 +435,7 @@ class PlayerCoordinator(
         val p = player ?: return
         try {
             p.setPlaybackSpeed(Store.playbackSpeed(appContext))
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         try {
             p.repeatMode = if (Store.repeatMode(appContext) == RepeatMode.ONE) {
@@ -419,7 +443,7 @@ class PlayerCoordinator(
             } else {
                 Player.REPEAT_MODE_OFF
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
@@ -475,8 +499,14 @@ class PlayerCoordinator(
         lastPlayedSong = song
         consecutiveResolveFailures = 0
         playedIds.add(song.id)
-        persistState()
-        Store.addToHistory(appContext, song)
+        try {
+            persistState()
+            Store.addToHistory(appContext, song)
+        } catch (t: Throwable) {
+            // Menyimpan antrean/riwayat tidak boleh meng-crashing lagu
+            // yang sudah mulai berbunyi (penyimpanan HP kecil lambat).
+            Log.e(PlayerConnection.TAG, "Simpan keadaan putar gagal: ${t.message}")
+        }
         // Sesi baru untuk lagu yang benar-benar mulai; pemulihan aliran
         // lagu yang sama BUKAN sesi baru, supaya penjaga selesai/error
         // tidak bisa berputar tanpa akhir (dulu tanda coba-lagi dihapus
@@ -536,6 +566,11 @@ class PlayerCoordinator(
         prepareJob?.cancel()
         prepareJob = scope.launch {
             try {
+                // HP RAM kecil: beri lagu berjalan bernapas dulu.
+                // Menyiapkan lagu berikut + mencari lanjutan + lagu
+                // serupa bersamaan dengan lagu baru mulai adalah
+                // lonjakan memori yang meng-crashing C30 saat putar.
+                if (YoutubeRepository.lowRamMode) delay(5_000)
                 var nextIdx = plannedNextIndex()
                 if (nextIdx == -1) {
                     nextIdx = fetchContinuationEarly(current) ?: return@launch
@@ -572,7 +607,7 @@ class PlayerCoordinator(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 Log.i(PlayerConnection.TAG, "Menyiapkan lagu berikutnya gagal: ${e.message}")
             }
         }
@@ -632,7 +667,7 @@ class PlayerCoordinator(
             if (similarStart != -1) similarStart else null
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.i(PlayerConnection.TAG, "Cari lagu lanjutan awal gagal: ${e.message}")
             null
         } finally {
@@ -676,7 +711,7 @@ class PlayerCoordinator(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 Log.i(PlayerConnection.TAG, "Percobaan lagu serupa gagal: ${e.message}")
             }
         }
@@ -852,7 +887,7 @@ class PlayerCoordinator(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 onStatus("Gagal mencari lagu dari channel ${cur.channel}. ${e.message ?: ""}")
             } finally {
                 fetchingMore = false
@@ -875,7 +910,7 @@ class PlayerCoordinator(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 onStatus("Gagal mencari musik serupa. ${e.message ?: "Periksa koneksi internet."}")
             } finally {
                 fetchingMore = false

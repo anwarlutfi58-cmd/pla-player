@@ -82,6 +82,13 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         try {
             val player = ExoPlayer.Builder(this)
+                .setRenderersFactory(
+                    androidx.media3.exoplayer.DefaultRenderersFactory(this)
+                        .setExtensionRendererMode(
+                            androidx.media3.exoplayer.DefaultRenderersFactory
+                                .EXTENSION_RENDERER_MODE_OFF
+                        )
+                )
                 .setLoadControl(PlayerFactory.loadControl(this))
                 .setMediaSourceFactory(PlayerFactory.mediaSourceFactory(this))
                 .setAudioAttributes(
@@ -163,6 +170,14 @@ class PlaybackService : MediaSessionService() {
      * service memajukan antrean sendiri dari QueueManager.
      */
     private fun onTransportAction(action: TransportBridge.Action) {
+        try {
+            onTransportActionGuarded(action)
+        } catch (t: Throwable) {
+            Log.e(PlayerConnection.TAG, "Perintah transport gagal: ${t.message}", t)
+        }
+    }
+
+    private fun onTransportActionGuarded(action: TransportBridge.Action) {
         val handler = TransportBridge.handler
         if (handler != null) {
             handler(action)
@@ -193,7 +208,7 @@ class PlaybackService : MediaSessionService() {
         if (idx != -1) servicePlayIndex(idx)
     }
 
-    private fun servicePlayIndex(index: Int) {
+    private fun servicePlayIndex(index: Int, attempts: Int = 0) {
         val song = QueueManager.select(index) ?: return
         val player = exoPlayer ?: return
         serviceScope.launch {
@@ -221,12 +236,14 @@ class PlaybackService : MediaSessionService() {
                 player.prepare()
                 player.play()
                 Store.addToHistory(this@PlaybackService, song)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 // Satu lagu gagal dimuat tidak boleh mematikan latar:
-                // coba lagu berikutnya di antrean.
+                // coba lagu berikutnya di antrean, dibatasi supaya
+                // kegagalan total tidak berputar menghabiskan antrean.
+                // Throwable: OOM di HP RAM kecil bukan crash.
                 Log.e(PlayerConnection.TAG, "Service gagal memajukan lagu: ${e.message}")
                 val next = QueueManager.nextIndex()
-                if (next != -1) servicePlayIndex(next)
+                if (next != -1 && attempts < 5) servicePlayIndex(next, attempts + 1)
             }
         }
     }
@@ -297,7 +314,7 @@ class PlaybackService : MediaSessionService() {
         notificationShown = false
         try {
             exoPlayer?.stop()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         val manager = getSystemService(NotificationManager::class.java)

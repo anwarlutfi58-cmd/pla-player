@@ -83,7 +83,9 @@ data class PlaybackProfile(
     val bufferForPlaybackAfterRebufferMs: Int,
     val cacheMaxBytes: Long,
     /** Batas keras byte buffer di memori (jaring pengaman bitrate tinggi). */
-    val targetBufferBytes: Int
+    val targetBufferBytes: Int,
+    /** Profil HP RAM kecil (C30/A10s): kerja berat diserialkan & ditunda. */
+    val lowRam: Boolean = false
 )
 
 /**
@@ -103,7 +105,10 @@ data class PlaybackProfile(
 object DeviceTuning {
 
     /** Di bawah ini perangkat dianggap kelas kecil (A10s: RAM 2 GB). */
-    const val LOW_RAM_TOTAL_BYTES = 2_600_000_000L
+    const val LOW_RAM_TOTAL_BYTES = 3_400_000_000L
+
+    /** Kelas memori aplikasi sekecil ini = HP Go/RAM kecil (C30). */
+    const val LOW_MEMORY_CLASS_MB = 192
 
     val NORMAL = PlaybackProfile(
         minBufferMs = PlaybackTuning.MIN_BUFFER_MS,
@@ -115,18 +120,25 @@ object DeviceTuning {
     )
 
     val LOW_RAM = PlaybackProfile(
-        minBufferMs = 15_000,
-        maxBufferMs = 45_000,
+        minBufferMs = 12_000,
+        maxBufferMs = 40_000,
         bufferForPlaybackMs = PlaybackTuning.BUFFER_FOR_PLAYBACK_MS,
         bufferForPlaybackAfterRebufferMs = 3_500,
-        cacheMaxBytes = 50L * 1024 * 1024,
-        targetBufferBytes = 4 * 1024 * 1024
+        cacheMaxBytes = 40L * 1024 * 1024,
+        targetBufferBytes = 3 * 1024 * 1024,
+        lowRam = true
     )
 
     /**
      * Profil untuk perangkat dengan total RAM [totalMemBytes]
      * (0 = tidak diketahui -> normal) dan tanda low-RAM sistem.
      */
-    fun profile(totalMemBytes: Long, isLowRamDevice: Boolean): PlaybackProfile =
-        if (isLowRamDevice || totalMemBytes in 1..LOW_RAM_TOTAL_BYTES) LOW_RAM else NORMAL
+    fun profile(
+        totalMemBytes: Long,
+        isLowRamDevice: Boolean,
+        memoryClassMb: Int = 0
+    ): PlaybackProfile =
+        if (isLowRamDevice || totalMemBytes in 1..LOW_RAM_TOTAL_BYTES ||
+            memoryClassMb in 1..LOW_MEMORY_CLASS_MB
+        ) LOW_RAM else NORMAL
 }

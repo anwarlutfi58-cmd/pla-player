@@ -47,8 +47,28 @@ object CrashRecorder {
 
     /** Tulis catatan crash terakhir (menimpa catatan sebelumnya). */
     fun write(context: Context, thread: Thread, error: Throwable) {
-        val text = format(thread.name, error, System.currentTimeMillis())
+        val text = format(
+            thread.name, error, System.currentTimeMillis(), deviceInfo(context)
+        )
         File(context.filesDir, FILE_NAME).writeText(text)
+    }
+
+    /** Model HP + Android + kelas memori, supaya laporan berikutnya jelas. */
+    private fun deviceInfo(context: Context): String = try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE)
+            as? android.app.ActivityManager
+        val version = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        } catch (_: Throwable) {
+            "?"
+        }
+        "HP: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, " +
+            "Android ${android.os.Build.VERSION.RELEASE} " +
+            "(SDK ${android.os.Build.VERSION.SDK_INT}), " +
+            "kelas memori ${am?.memoryClass ?: -1} MB, " +
+            "RAM kecil=${am?.isLowRamDevice}, PLA Player $version"
+    } catch (_: Throwable) {
+        ""
     }
 
     /**
@@ -81,26 +101,42 @@ object CrashRecorder {
             ?: "kesalahan tidak diketahui"
 
     /** Format catatan (logika murni, dites unit). */
-    fun format(threadName: String, error: Throwable, timeMillis: Long): String {
+    fun format(
+        threadName: String,
+        error: Throwable,
+        timeMillis: Long,
+        deviceInfo: String = ""
+    ): String {
         val waktu = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(timeMillis))
         val sb = StringBuilder()
         sb.appendLine("PLA Player sebelumnya terhenti.")
         sb.appendLine("Waktu: $waktu")
         sb.appendLine("Bagian: $threadName")
+        if (deviceInfo.isNotBlank()) sb.appendLine(deviceInfo)
         val pesan = error.message?.replace('\n', ' ')?.take(200)
         sb.appendLine(
             "Kesalahan: ${error.javaClass.simpleName}" +
                 (if (pesan.isNullOrBlank()) "" else ": $pesan")
         )
-        error.stackTrace.take(8).forEach { frame ->
+        error.stackTrace.take(12).forEach { frame ->
             sb.appendLine("di ${frame.className}.${frame.methodName} (${frame.fileName}:${frame.lineNumber})")
         }
-        error.cause?.let { cause ->
+        var cause = error.cause
+        var depth = 0
+        while (cause != null && depth < 3) {
             sb.appendLine(
                 "Sebab: ${cause.javaClass.simpleName}: " +
                     (cause.message?.replace('\n', ' ')?.take(200) ?: "")
             )
+            cause.stackTrace.take(4).forEach { frame ->
+                sb.appendLine(
+                    "di ${frame.className}.${frame.methodName} " +
+                        "(${frame.fileName}:${frame.lineNumber})"
+                )
+            }
+            cause = cause.cause
+            depth++
         }
-        return sb.toString().take(2000)
+        return sb.toString().take(3000)
     }
 }

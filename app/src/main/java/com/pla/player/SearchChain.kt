@@ -24,7 +24,12 @@ object SearchChain {
                 val result = supplier()
                 if (result.isNotEmpty()) return name to result
                 notes.add("$name: kosong")
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Error (mis. OutOfMemoryError saat parsing di HP RAM
+                // kecil) juga harus jadi catatan sumber gagal, BUKAN
+                // crash aplikasi. Sumber berikutnya yang lebih ringan
+                // masih boleh dicoba.
+                if (e is ThreadDeath) throw e
                 notes.add("$name: ${short(e)}")
             }
         }
@@ -38,13 +43,14 @@ object SearchChain {
                 val result = supplier()
                 if (result.isNotBlank()) return name to result
                 notes.add("$name: kosong")
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                if (e is ThreadDeath) throw e
                 notes.add("$name: ${short(e)}")
             }
         }
         throw SearchFailedException(notes.joinToString("; "))
     }
 
-    private fun short(e: Exception): String =
+    private fun short(e: Throwable): String =
         (e.message ?: e.javaClass.simpleName).replace('\n', ' ').take(70)
 }
