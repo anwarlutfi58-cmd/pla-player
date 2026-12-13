@@ -1,27 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!--
+      Izin seminimal mungkin (ditinjau 2026-12-14, dijaga
+      SecurityGuardTest — izin baru wajib alasan tertulis di sini):
+      INTERNET: pencarian + streaming lagu, inti aplikasi.
+      ACCESS_NETWORK_STATE: dipakai ExoPlayer (NetworkTypeObserver)
+        untuk menyesuaikan pemutaran dengan jenis jaringan.
+      FOREGROUND_SERVICE + FOREGROUND_SERVICE_MEDIA_PLAYBACK:
+        wajib Android 14 untuk service pemutaran latar.
+      POST_NOTIFICATIONS: notifikasi pemutaran (diminta saat jalan).
+      WAKE_LOCK + ACCESS_WIFI_STATE + CHANGE_WIFI_STATE:
+        WAKE_MODE_NETWORK ExoPlayer memegang wake lock + Wi-Fi lock
+        selama memutar supaya lagu tidak mati saat layar dikunci;
+        tanpa izin Wi-Fi pengunciannya bisa gagal di sebagian HP
+        (Realme/Android Go).
+      Tidak ada izin penyimpanan/kontak/lokasi/kamera: unduhan lewat
+      MediaStore, tidak butuh izin.
+    -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- WAKE_MODE_NETWORK ExoPlayer memegang Wi-Fi lock; tanpa izin ini
-         pengunciannya bisa gagal di sebagian HP (Realme/Android Go). -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <application
         android:name=".PlaApplication"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@drawable/ic_launcher_icon"
         android:label="@string/app_name"
         android:largeHeap="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.PLAPlayer"
         android:usesCleartextTraffic="false">
+        <!--
+          Cadangan: allowBackup tetap true HANYA dengan aturan
+          daftar-izin di res/xml (backup_rules + data_extraction_rules):
+          yang dicadangkan cuma prefs utama (playlist, tidak disukai,
+          daftar unduhan, pengaturan). Riwayat putar/pencarian, posisi,
+          cache Beranda, dan antrean ada di prefs privat terpisah dan
+          tidak ikut cadangan/pindah perangkat. usesCleartextTraffic
+          false dipertahankan: semua lalu lintas wajib HTTPS.
+        -->
 
+        <!-- Exported: pintu masuk peluncur (MAIN/LAUNCHER), wajib. -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -31,6 +58,7 @@
             </intent-filter>
         </activity>
 
+        <!-- Layar dalam aplikasi saja: tidak diekspor. -->
         <activity
             android:name=".NowPlayingActivity"
             android:exported="false"
@@ -57,6 +85,15 @@
             android:exported="false"
             android:label="Pengaturan" />
 
+        <!--
+          Exported: MediaSessionService memang harus bisa dihubungi
+          pengendali luar aplikasi (tombol media sistem, headset
+          Bluetooth, notifikasi) — itu fungsi intinya. Yang dibuka
+          hanya kendali pemutaran (putar/jeda/berikutnya/sebelumnya);
+          tidak ada data pengguna yang dibaca/ditulis lewat sini.
+          Menguncinya dengan izin signature akan mematikan kendali
+          headset/notifikasi, jadi tetap exported dengan alasan ini.
+        -->
         <service
             android:name=".PlaybackService"
             android:exported="true"

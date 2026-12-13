@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Aturan ekstraksi data Android 12+ (API 31+), gaya daftar-izin sama
+  seperti backup_rules.xml: hanya prefs utama (playlist, lagu tidak
+  disukai, daftar unduhan, pengaturan) yang boleh ikut cadangan awan
+  maupun pindah-perangkat langsung. Prefs privat (riwayat putar,
+  riwayat pencarian, posisi, cache Beranda, antrean), catatan
+  terhenti, dan database cache tidak tercantum = tidak ikut.
+  Dijaga tes SecurityGuardTest: jangan tambah include tanpa alasan.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="pla_player.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="pla_player.xml" />
+    </device-transfer>
+</data-extraction-rules>

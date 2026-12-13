@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Aturan cadangan Android lama (API < 31), gaya daftar-izin:
+  HANYA berkas prefs utama yang dicadangkan — isinya playlist, lagu
+  tidak disukai, daftar unduhan, dan pengaturan, supaya pindah HP
+  tetap wajar. Semua yang lain TIDAK dicadangkan karena tidak
+  tercantum di sini, termasuk:
+  - sharedpref/pla_player_private.xml (riwayat putar, riwayat
+    pencarian, posisi terakhir, cache Beranda, keadaan antrean)
+  - berkas catatan terhenti (files/), database cache aliran, dan
+    penyimpanan eksternal aplikasi.
+  Dijaga tes SecurityGuardTest: jangan tambah include tanpa alasan.
+-->
+<full-backup-content>
+    <include domain="sharedpref" path="pla_player.xml" />
+</full-backup-content>

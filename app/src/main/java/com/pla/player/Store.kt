@@ -38,7 +38,69 @@ object Store {
     private const val KEY_DISLIKED = "disliked_songs"
     private const val MAX_HISTORY = 50
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    /**
+     * Keamanan data (2026-12-14): data peka — riwayat putar, riwayat
+     * pencarian, posisi terakhir, cache Beranda, dan keadaan antrean —
+     * disimpan di berkas prefs TERPISAH yang dikecualikan dari cadangan
+     * Android (lihat res/xml/backup_rules.xml dan
+     * data_extraction_rules.xml: hanya pla_player.xml yang dicadangkan).
+     * Playlist, lagu tidak disukai, daftar unduhan, dan pengaturan tetap
+     * di berkas utama supaya pemulihan ke HP baru tetap wajar.
+     */
+    private const val PRIVATE_PREFS = "pla_player_private"
+    private val PRIVATE_KEYS = setOf(
+        KEY_HISTORY, KEY_HOME_FEED, KEY_HOME_FEED_AT, KEY_SEARCH_HISTORY,
+        KEY_POSITIONS, KEY_QUEUE_STATE, KEY_QUEUE_INDEX, KEY_WANT_PLAYING
+    )
+
+    /**
+     * Pindahkan kunci peka dari berkas utama (data versi lama / hasil
+     * pulihan cadangan lama) ke berkas privat, lalu hapus dari utama.
+     * Diperiksa pada setiap akses: murah (peta di memori) dan memastikan
+     * tidak ada data peka yang tertinggal di berkas yang dicadangkan.
+     * Nilai yang sudah ada di berkas privat tidak ditimpa.
+     */
+    @Synchronized
+    private fun ensurePrivateKeysMoved(ctx: Context) {
+        try {
+            val main = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val present = PRIVATE_KEYS.filter { main.contains(it) }
+            if (present.isEmpty()) return
+            val priv = ctx.getSharedPreferences(PRIVATE_PREFS, Context.MODE_PRIVATE)
+            val edit = priv.edit()
+            for (key in present) {
+                if (priv.contains(key)) continue
+                when (val value = main.all[key]) {
+                    is String -> edit.putString(key, value)
+                    is Boolean -> edit.putBoolean(key, value)
+                    is Int -> edit.putInt(key, value)
+                    is Long -> edit.putLong(key, value)
+                    is Float -> edit.putFloat(key, value)
+                }
+            }
+            edit.commit()
+            val remove = main.edit()
+            present.forEach { remove.remove(it) }
+            remove.commit()
+        } catch (_: Exception) {
+            // Gagal pindah tidak boleh meng-crashing aplikasi; akses
+            // berikutnya mencoba lagi.
+        }
+    }
+
+    private fun prefs(ctx: Context): android.content.SharedPreferences {
+        ensurePrivateKeysMoved(ctx)
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    }
+
+    private fun privatePrefs(ctx: Context): android.content.SharedPreferences {
+        ensurePrivateKeysMoved(ctx)
+        return ctx.getSharedPreferences(PRIVATE_PREFS, Context.MODE_PRIVATE)
+    }
+
+    /** Berkas yang benar untuk sebuah kunci daftar (peka = privat). */
+    private fun prefsFor(ctx: Context, key: String) =
+        if (key in PRIVATE_KEYS) privatePrefs(ctx) else prefs(ctx)
 
     /**
      * Cache hasil parse per kunci (perbaikan A10s 2026-12-11).
@@ -54,7 +116,7 @@ object Store {
 
     @Synchronized
     private fun readList(ctx: Context, key: String): MutableList<Song> {
-        val raw = prefs(ctx).getString(key, "[]") ?: "[]"
+        val raw = prefsFor(ctx, key).getString(key, "[]") ?: "[]"
         listCache[key]?.let { (cachedRaw, songs) ->
             if (cachedRaw == raw) return songs.toMutableList()
         }
@@ -79,7 +141,7 @@ object Store {
         val arr = JSONArray()
         songs.forEach { arr.put(it.toJson()) }
         val raw = arr.toString()
-        prefs(ctx).edit().putString(key, raw).apply()
+        prefsFor(ctx, key).edit().putString(key, raw).apply()
         listCache[key] = raw to songs.toList()
     }
 
@@ -199,11 +261,11 @@ object Store {
     fun homeFeed(ctx: Context): List<Song> = readList(ctx, KEY_HOME_FEED)
 
     fun homeFeedSavedAt(ctx: Context): Long =
-        prefs(ctx).getLong(KEY_HOME_FEED_AT, 0L)
+        privatePrefs(ctx).getLong(KEY_HOME_FEED_AT, 0L)
 
     fun saveHomeFeed(ctx: Context, songs: List<Song>) {
         writeList(ctx, KEY_HOME_FEED, songs)
-        prefs(ctx).edit().putLong(KEY_HOME_FEED_AT, System.currentTimeMillis()).apply()
+        privatePrefs(ctx).edit().putLong(KEY_HOME_FEED_AT, System.currentTimeMillis()).apply()
     }
 
     // ------------------------------------------------------ next mode
@@ -220,7 +282,7 @@ object Store {
 
     @Synchronized
     fun searchHistory(ctx: Context): List<String> {
-        val raw = prefs(ctx).getString(KEY_SEARCH_HISTORY, "[]") ?: "[]"
+        val raw = privatePrefs(ctx).getString(KEY_SEARCH_HISTORY, "[]") ?: "[]"
         searchHistoryCache?.let { (cachedRaw, terms) ->
             if (cachedRaw == raw) return terms
         }
@@ -242,7 +304,7 @@ object Store {
         val arr = JSONArray()
         terms.forEach { arr.put(it) }
         val raw = arr.toString()
-        prefs(ctx).edit().putString(KEY_SEARCH_HISTORY, raw).apply()
+        privatePrefs(ctx).edit().putString(KEY_SEARCH_HISTORY, raw).apply()
         searchHistoryCache = raw to terms.toList()
     }
 
@@ -310,7 +372,7 @@ object Store {
 
     private fun readPositions(ctx: Context): MutableMap<String, Long> {
         val map = mutableMapOf<String, Long>()
-        val raw = prefs(ctx).getString(KEY_POSITIONS, null) ?: return map
+        val raw = privatePrefs(ctx).getString(KEY_POSITIONS, null) ?: return map
         try {
             val obj = org.json.JSONObject(raw)
             val keys = obj.keys()
@@ -331,7 +393,7 @@ object Store {
         map[songId] = positionMs
         val obj = org.json.JSONObject()
         map.forEach { (k, v) -> obj.put(k, v) }
-        prefs(ctx).edit().putString(KEY_POSITIONS, obj.toString()).apply()
+        privatePrefs(ctx).edit().putString(KEY_POSITIONS, obj.toString()).apply()
     }
 
     /** Posisi terakhir untuk dilanjutkan; 0 bila tidak ada / saklar mati. */
@@ -345,7 +407,7 @@ object Store {
         if (map.remove(songId) != null) {
             val obj = org.json.JSONObject()
             map.forEach { (k, v) -> obj.put(k, v) }
-            prefs(ctx).edit().putString(KEY_POSITIONS, obj.toString()).apply()
+            privatePrefs(ctx).edit().putString(KEY_POSITIONS, obj.toString()).apply()
         }
     }
 
@@ -679,7 +741,7 @@ object Store {
         val from = (index - 10).coerceAtLeast(0)
         val window = songs.drop(from).take(61)
         writeList(ctx, KEY_QUEUE_STATE, window)
-        prefs(ctx).edit()
+        privatePrefs(ctx).edit()
             .putInt(KEY_QUEUE_INDEX, (index - from).coerceAtLeast(0))
             .putBoolean(KEY_WANT_PLAYING, wantPlaying)
             .apply()
@@ -688,13 +750,13 @@ object Store {
     /** Antrean tersimpan + indeks lagu berjalan; kosong bila belum ada. */
     fun playbackQueue(ctx: Context): Pair<List<Song>, Int> {
         val songs = readList(ctx, KEY_QUEUE_STATE)
-        val index = prefs(ctx).getInt(KEY_QUEUE_INDEX, -1)
+        val index = privatePrefs(ctx).getInt(KEY_QUEUE_INDEX, -1)
         return songs to if (index in songs.indices) index else -1
     }
 
     /** Pengguna terakhir memang ingin lagu berbunyi (bukan berhenti). */
     fun playbackWantPlaying(ctx: Context): Boolean =
-        prefs(ctx).getBoolean(KEY_WANT_PLAYING, false)
+        privatePrefs(ctx).getBoolean(KEY_WANT_PLAYING, false)
 
     /** Lagu Tidak Disukai: tersimpan permanen, tidak tampil lagi. */
     fun dislikedSongs(ctx: Context): List<Song> = readList(ctx, KEY_DISLIKED)
